@@ -2221,7 +2221,11 @@ const G = {
   qWrong: 0,
   hintGlow: 0,
   overStars: 0,
-  clouds: []
+  clouds: [],
+  // 今日复习（Task 6）：review = { queue, groupIdx, done, stickers, nextQ } | null
+  review: null,
+  reviewRect: null,        // 选关页复习按钮命中矩形（绘制时写入）
+  reviewBackRect: null     // 复习结束页 BACK 命中矩形
 };
 G.echoOn = Store.settings.echoOn !== false;
 G.soundOn = Store.settings.soundOn !== false;
@@ -2405,6 +2409,7 @@ function startGame(){
   Speech.load();
   G.roundNo = 1;
   G.round = null;
+  G.review = null;   // 战斗开始：复习分派必须彻底失效（answer() 按 G.review 分派）
   G.stars = 0;
   G.gold = false;
   G.combo = 0;
@@ -2469,6 +2474,7 @@ function startRound(){
   G.combo = 0;
   G.question = null;
   G.round = null;   // 新怪兽 → 新 Round Runner（ask() 里懒建，整只怪兽共享，combo/错题数跨题累积）
+  G.review = null;  // 教师面板切关等旁路也从这里过：任何战斗回合开始都终结复习会话
   G.options = [];
   G.beam = null;
   // 同一关的 3 只是同一种造型，配色必须互不相同，否则三只看起来一样
@@ -2743,6 +2749,7 @@ function restartGame(){
   G.gold = false;
   G.roundNo = 1;
   G.round = null;
+  G.review = null;   // 同 startGame：重开战斗前终结复习分派
   G.stats = {};
   G.combo = 0;
   G.particles = [];
@@ -2771,6 +2778,8 @@ function restartGame(){
 function exitToSelect(){
   G.state = 'select';
   G.selectRects = [];
+  G.review = null;       // 回地图即离开复习会话，防止残留 G.review 劫持后续战斗作答
+  G.reviewBackRect = null;
   G.monster = null;
   G.question = null;
   G.options = [];
@@ -2845,6 +2854,72 @@ function startNextLevel(){
   startSelectedLevel(G.levelIdx + 1);
 }
 
+// ===== 今日复习（spec 4.3）：复用战斗壳的 review 模式 =====
+// 与战斗的差异全部落在表现层：无怪兽、无伤害、答错不反击不掉 HP、无 remedy/gameover、
+// 无超时（等孩子点击）；判定与 SRS 记录仍走 Task 3/4 的 Round Runner 内核（damage=0、advance=false）。
+function startReview(){
+  AudioFX.resume();
+  Speech.unlock();
+  const due = Store.dueWords(12);
+  // 无到期词：置 done 的空会话，分派门（!done）保证不会劫持任何作答
+  if (!due.length){ G.review = { queue: [], done: true }; return; }
+  const queue = [];
+  for (let i = 0; i < due.length; i += 3) queue.push(due.slice(i, i + 3));
+  G.review = { queue, groupIdx: 0, done: false, stickers: 0, nextQ: false };
+  G.stats = {};        // 复习统计与整局统计隔离（不进教师面板错题列表）
+  G.monster = null;    // 空怪兽壳：drawMonster/impact/popMonster/drawBadge/update 均有 null 守卫
+  G.reviewBackRect = null;
+  startReviewGroup();
+}
+
+// 一组 = 3 词一个 Round Runner；组间换内核，组内出题只走 reviewAsk
+function startReviewGroup(){
+  G.round = makeRound({ words: G.review.queue[G.review.groupIdx], mode:'review' });
+  G.level = LEVELS[0];
+  reviewAsk();
+}
+
+// 出一题：不动 G.round（进度/combo 归内核），只换题面、重建选项卡并读词
+function reviewAsk(){
+  const q = roundQuestion(G.round, ALL_WORDS.filter(wordUsable));
+  G.question = { word: q.word, opts: q.opts };
+  G.options = q.opts.map((o, i) => ({ data:o, correct:o.w === q.word.w, rect:L.options[i], state:'idle', st:0, shake:0, press:0 }));
+  G.state = 'play'; G.cooldown = 0.25; G.qWrong = 0; G.hintGlow = 0;
+  if (G.soundOn) speakWord(q.word, true);
+}
+
+function reviewAnswer(opt){
+  if (G.state !== 'play' || G.cooldown > 0 || !G.question || opt.state !== 'idle') return;
+  G.cooldown = 0.45;
+  // 刻意不做 battle 的 G.round.stats = G.stats 重对齐：复习错题不进本局/教师统计
+  const res = roundResult(G.round, G.question, opt.correct);   // review：damage=0、advance=false
+  G.qWrong = G.round.qWrong;
+  if (res.correct){
+    opt.state = 'correct'; opt.st = 0;
+    G.options.forEach(o => { if (!o.correct) o.state = 'dim'; });
+    if (G.soundOn) Pron.say(G.question.word.w, 'en-US', { rate:0.8, pitch:1.05 });
+    G.review.stickers++;
+    if (res.next.done) finishReviewGroup();
+    else G.review.nextQ = true;   // 冷却结束后由 update 的 play 分支出本组下一题（无超时器）
+  } else {
+    opt.state = 'locked'; opt.st = 0; opt.shake = 1; AudioFX.wrong();
+    if (res.hint === 'glow'){ G.hintGlow = 1.2; if (G.soundOn) speakWord(G.question.word, false); }
+    else if (G.soundOn) Pron.say('Oops, try again!', 'en-US', { rate:0.82, pitch:1.1 });
+    // 复习无 monsterCounter、无 HP 变化：答错只锁卡 + 给提示，等孩子重试
+  }
+}
+
+function finishReviewGroup(){
+  const rv = G.review;
+  rv.groupIdx++;
+  if (rv.groupIdx >= rv.queue.length){
+    rv.done = true;
+    G.question = null; G.options = [];
+    G.state = 'reviewDone';
+    if (G.soundOn) Pron.say('Great review!', 'en-US', { rate:0.9, pitch:1.2 });
+  } else startReviewGroup();
+}
+
 function nextRound(){
   G.roundNo++;
   startRound();
@@ -2853,6 +2928,8 @@ function nextRound(){
 function answer(opt){
   if (G.state !== 'play' || G.cooldown > 0 || !G.question) return;
   if (opt.state !== 'idle') return;
+  // 今日复习分派：未完成的复习会话接管点卡；done 后（或已清理）立即回到战斗判定
+  if (G.review && !G.review.done){ reviewAnswer(opt); return; }
   G.cooldown = 0.45;
   G.pendingSpeak = false;
 
@@ -3831,7 +3908,10 @@ function drawHud(){
   const s = S;
   ctx.save();
   const lvNum = (G.levelIdx|0) + 1;
-  const label = 'L' + lvNum + ' · ' + G.roundNo + '/' + MONSTERS_PER_LEVEL;
+  // 复习会话中（未完成）：HUD 标题、进度显示改走贴纸分支，hp 条换成贴纸进度（spec 4.3）
+  const rv = (G.review && !G.review.done) ? G.review : null;
+  const label = rv ? ('REVIEW ' + (rv.groupIdx + 1) + '/' + rv.queue.length)
+                   : ('L' + lvNum + ' · ' + G.roundNo + '/' + MONSTERS_PER_LEVEL);
   ctx.font = `800 ${15*s}px ${FONT}`;
   const labelW = Math.max(ctx.measureText(label).width + 26*s, 58*s) + 62*s;
   const leftOff = L.exit.x + L.exit.w + 8*s;
@@ -3848,70 +3928,90 @@ function drawHud(){
   ctx.fill();
   ctx.restore();
 
-  // 奥特曼生命值（3 颗心）
+  // 奥特曼生命值（3 颗心）／复习模式：换成贴纸进度星（无 HP 惩罚）
   const hpR = 11*s;
   const hpGap = 28*s;
   const hpX0 = barX + 100*s;
   const hpY = barY + barH/2;
-  for (let i = 0; i < G.maxHp; i++){
-    const alive = i < G.hp;
-    const hx = hpX0 + i*hpGap;
-    ctx.save();
-    ctx.translate(hx, hpY);
-    const pulse = alive ? 1 : 1;
-    ctx.scale(pulse, pulse);
-    ctx.beginPath();
-    const r = hpR;
-    ctx.moveTo(0, r*0.75);
-    ctx.bezierCurveTo(-r*1.5, -r*0.35, -r*0.55, -r*1.25, 0, -r*0.42);
-    ctx.bezierCurveTo(r*0.55, -r*1.25, r*1.5, -r*0.35, 0, r*0.75);
-    ctx.closePath();
-    ctx.fillStyle = alive ? '#ff4d6d' : 'rgba(150,180,205,0.28)';
-    ctx.fill();
-    if (alive){
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.4*s;
-      ctx.globalAlpha = 0.7;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
+  if (!rv){
+    for (let i = 0; i < G.maxHp; i++){
+      const alive = i < G.hp;
+      const hx = hpX0 + i*hpGap;
+      ctx.save();
+      ctx.translate(hx, hpY);
+      const pulse = alive ? 1 : 1;
+      ctx.scale(pulse, pulse);
       ctx.beginPath();
-      ctx.ellipse(-r*0.34, -r*0.42, r*0.22, r*0.30, -0.5, 0, TAU);
-      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      const r = hpR;
+      ctx.moveTo(0, r*0.75);
+      ctx.bezierCurveTo(-r*1.5, -r*0.35, -r*0.55, -r*1.25, 0, -r*0.42);
+      ctx.bezierCurveTo(r*0.55, -r*1.25, r*1.5, -r*0.35, 0, r*0.75);
+      ctx.closePath();
+      ctx.fillStyle = alive ? '#ff4d6d' : 'rgba(150,180,205,0.28)';
       ctx.fill();
+      if (alive){
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.4*s;
+        ctx.globalAlpha = 0.7;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.ellipse(-r*0.34, -r*0.42, r*0.22, r*0.30, -0.5, 0, TAU);
+        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        ctx.fill();
+      }
+      ctx.restore();
     }
-    ctx.restore();
+  } else {
+    // 贴纸进度：总词数颗小星，已得的点亮，下一颗脉冲（最多 12 词，铺满血条区即可）
+    const total = Math.max(1, rv.queue.reduce((n, g) => n + g.length, 0));
+    const sx0 = hpX0 - 10*s, sx1 = barX + barW - 20*s;
+    const step = total > 1 ? (sx1 - sx0)/(total - 1) : 0;
+    for (let i = 0; i < total; i++){
+      const on = i < rv.stickers;
+      const cur = i === rv.stickers;
+      ctx.save();
+      ctx.translate(sx0 + step*i, hpY);
+      if (cur) ctx.scale(1 + Math.sin(G.t*5)*0.16, 1 + Math.sin(G.t*5)*0.16);
+      starPath(0, 0, on ? 9.5*s : 8*s, (on ? 9.5*s : 8*s)*0.44, 5, -Math.PI/2);
+      ctx.fillStyle = on ? '#ffcb3d' : (cur ? 'rgba(255,203,61,0.55)' : 'rgba(150,180,205,0.28)');
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
-  const count = Math.min(G.stars, 9);
-  const starR = 13*s;
-  const starAreaX = barX + 100*s + G.maxHp * 28 * s + 14*s;
-  const starAreaW = barX + barW - starAreaX - 12*s;
-  const spacing = starAreaW / 9;
-  for (let i=0; i<9; i++){
-    const sx = starAreaX + spacing*(i+0.5);
-    const sy = barY + barH/2;
-    const on = i < count;
-    const pop = (i === count-1) ? 1 + G.starPop*0.5 : 1;
-    ctx.save();
-    ctx.translate(sx, sy);
-    ctx.scale(pop, pop);
-    ctx.beginPath();
-    starPath(0, 0, starR, starR*0.44, 5, -Math.PI/2);
-    ctx.fillStyle = on ? '#ffcb3d' : 'rgba(150,180,205,0.28)';
-    ctx.fill();
-    if (on){
-      ctx.strokeStyle = '#f3a712';
-      ctx.lineWidth = 1.6*s;
-      ctx.stroke();
+  if (!rv){
+    const count = Math.min(G.stars, 9);
+    const starR = 13*s;
+    const starAreaX = barX + 100*s + G.maxHp * 28 * s + 14*s;
+    const starAreaW = barX + barW - starAreaX - 12*s;
+    const spacing = starAreaW / 9;
+    for (let i=0; i<9; i++){
+      const sx = starAreaX + spacing*(i+0.5);
+      const sy = barY + barH/2;
+      const on = i < count;
+      const pop = (i === count-1) ? 1 + G.starPop*0.5 : 1;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.scale(pop, pop);
+      ctx.beginPath();
+      starPath(0, 0, starR, starR*0.44, 5, -Math.PI/2);
+      ctx.fillStyle = on ? '#ffcb3d' : 'rgba(150,180,205,0.28)';
+      ctx.fill();
+      if (on){
+        ctx.strokeStyle = '#f3a712';
+        ctx.lineWidth = 1.6*s;
+        ctx.stroke();
+      }
+      ctx.restore();
     }
-    ctx.restore();
-  }
-  if (G.stars > 9){
-    ctx.font = `800 ${18*s}px ${FONT}`;
-    ctx.fillStyle = '#f0a500';
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('+' + (G.stars - 9), barX + barW - 16*s, barY + barH/2);
+    if (G.stars > 9){
+      ctx.font = `800 ${18*s}px ${FONT}`;
+      ctx.fillStyle = '#f0a500';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('+' + (G.stars - 9), barX + barW - 16*s, barY + barH/2);
+    }
   }
 
   ctx.textAlign = 'left';
@@ -3921,10 +4021,13 @@ function drawHud(){
   ctx.fillText(label, leftOff + 13*s, barY + barH/2);
 
   // 本关 3 只怪兽的进度点：已打败的点亮，当前只在打的那只脉冲
+  // 复习模式换成组进度点（共 rv.queue.length 组）
   const dotX0 = leftOff + 13*s + ctx.measureText(label).width + 14*s;
-  for (let i = 0; i < MONSTERS_PER_LEVEL; i++){
-    const done = i < G.roundNo - 1;
-    const cur = i === G.roundNo - 1;
+  const dotN = rv ? rv.queue.length : MONSTERS_PER_LEVEL;
+  const dotCur = rv ? rv.groupIdx : G.roundNo - 1;
+  for (let i = 0; i < dotN; i++){
+    const done = i < dotCur;
+    const cur = i === dotCur;
     const dx = dotX0 + i*18*s, dy = barY + barH/2;
     ctx.save();
     ctx.translate(dx, dy);
@@ -4334,8 +4437,10 @@ function levelSelectLayout(){
   const gap = 14*s;
 
   // 根据可用高度反推卡片高度，保证所有行都放得下
+  // 底部先给「今日复习」按钮带留位（drawLevelSelect 的按钮几何与此处 reserve 对应）
+  const rvBand = Math.min(54*S, H*0.08) + Math.max(12*S, H*0.02) + 10*s;
   const areaTop = landscape ? H*0.26 : H*0.24;
-  const areaBottom = H*0.94;
+  const areaBottom = H*0.94 - rvBand;
   const availH = Math.max(120, areaBottom - areaTop);
   const cardHByRows = (availH - gap*(rows-1)) / rows;
   const maxCardW = landscape ? (W*0.90 - gap*(cols-1)) / cols : W*0.80;
@@ -4452,6 +4557,51 @@ function drawLevelSelect(){
     ctx.fillText(masteryPct + '%', r.x + r.w - padX, r.y + bob + r.h*0.30);
     ctx.restore();
   });
+
+  // 今日复习入口：N = 跨全部关卡的到期词总数（spec 验收：按钮 N 与到期总数一致）
+  const dueN = Store.dueWords(999).length;
+  const rvW = Math.min(W*0.72, 320*s);
+  const rvH = Math.min(54*s, H*0.08);
+  const rvX = W/2 - rvW/2;
+  const rvY = H - rvH - Math.max(12*s, H*0.02);
+  G.reviewRect = { x: rvX, y: rvY, w: rvW, h: rvH };
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (dueN > 0){
+    const bob = Math.sin(t*2.6) * 2*s;
+    ctx.shadowColor = 'rgba(255,150,60,0.5)';
+    ctx.shadowBlur = 22*s;
+    ctx.shadowOffsetY = 6*s;
+    rr(rvX, rvY + bob, rvW, rvH, rvH/2);
+    const rbg = ctx.createLinearGradient(0, rvY, 0, rvY + rvH);
+    rbg.addColorStop(0, '#ffe066');
+    rbg.addColorStop(1, '#ff9d1f');
+    ctx.fillStyle = rbg;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    rr(rvX, rvY + bob, rvW, rvH, rvH/2);
+    ctx.lineWidth = 4*s;
+    ctx.strokeStyle = '#fffbe8';
+    ctx.stroke();
+    const rvText = 'REVIEW · ' + dueN;
+    ctx.font = `900 ${fitFontSize(rvText, rvW*0.84, rvH*0.42, 900)}px ${FONT}`;
+    ctx.fillStyle = '#7a3d00';
+    ctx.fillText(rvText, W/2, rvY + rvH/2 + bob + 1*s);
+  } else {
+    // 无到期词：置灰 All caught up ✓，onPointer 侧同步禁点
+    rr(rvX, rvY, rvW, rvH, rvH/2);
+    ctx.fillStyle = 'rgba(150,180,205,0.14)';
+    ctx.fill();
+    ctx.lineWidth = 3*s;
+    ctx.strokeStyle = 'rgba(150,180,205,0.4)';
+    ctx.stroke();
+    ctx.font = `800 ${Math.min(18*s, rvH*0.4)}px ${FONT}`;
+    ctx.fillStyle = 'rgba(120,145,170,0.8)';
+    ctx.fillText('All caught up ✓', W/2, rvY + rvH/2 + 1*s);
+  }
+  ctx.restore();
 
   ctx.restore();
   ctx.textAlign = 'left';
@@ -4999,6 +5149,83 @@ function drawGameOver(){
   ctx.textBaseline = 'alphabetic';
 }
 
+// 复习结束页（spec 4.3）：GREAT REVIEW! + 答对数 + 获得贴纸 + BACK，不自动跳关
+function drawReviewDone(){
+  const s = S;
+  const rv = G.review;
+  const n = rv ? rv.stickers : 0;
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,16,30,0.62)';
+  ctx.fillRect(0, 0, W, H);
+
+  const panelW = Math.min(W * 0.8, 520 * s);
+  const panelH = Math.min(H * 0.52, 400 * s);
+  const px = W/2 - panelW/2;
+  const py = H/2 - panelH/2;
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.35)';
+  ctx.shadowBlur = 34*s;
+  ctx.shadowOffsetY = 12*s;
+  rr(px, py, panelW, panelH, 30*s);
+  const bg = ctx.createLinearGradient(0, py, 0, py + panelH);
+  bg.addColorStop(0, '#ffffff');
+  bg.addColorStop(1, '#eef4fb');
+  ctx.fillStyle = bg;
+  ctx.fill();
+  ctx.restore();
+
+  rr(px, py, panelW, panelH, 30*s);
+  ctx.lineWidth = 5*s;
+  ctx.strokeStyle = 'rgba(150,190,225,0.85)';
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `900 ${Math.min(44*s, panelW*0.12)}px ${FONT}`;
+  ctx.fillStyle = '#2f9c55';
+  ctx.fillText('GREAT REVIEW!', W/2, py + panelH * 0.22);
+
+  ctx.font = `800 ${Math.min(21*s, panelW*0.055)}px ${FONT}`;
+  ctx.fillStyle = 'rgba(60,90,120,0.8)';
+  ctx.fillText('You answered ' + n + ' word' + (n === 1 ? '' : 's') + '!', W/2, py + panelH * 0.42);
+
+  ctx.font = `900 ${Math.min(24*s, panelW*0.06)}px ${FONT}`;
+  ctx.fillStyle = '#f0a500';
+  ctx.fillText('★ × ' + n + ' stickers', W/2, py + panelH * 0.55);
+
+  const btnW = Math.min(panelW * 0.62, 260*s);
+  const btnH = Math.min(panelH * 0.18, 74*s);
+  const btnX = W/2 - btnW/2;
+  const btnY = py + panelH * 0.72;
+  const btnPulse = 1 + Math.sin(G.t * 3.4) * 0.035;
+  ctx.save();
+  ctx.translate(W/2, btnY + btnH/2);
+  ctx.scale(btnPulse, btnPulse);
+  ctx.shadowColor = 'rgba(80,200,130,0.5)';
+  ctx.shadowBlur = 26*s;
+  rr(-btnW/2, -btnH/2, btnW, btnH, btnH/2);
+  const bbg = ctx.createLinearGradient(0, -btnH/2, 0, btnH/2);
+  bbg.addColorStop(0, '#7ce0a0');
+  bbg.addColorStop(1, '#37c26a');
+  ctx.fillStyle = bbg;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = 4*s;
+  ctx.strokeStyle = '#f2fff6';
+  ctx.stroke();
+  ctx.font = `900 ${Math.min(24*s, btnH*0.38)}px ${FONT}`;
+  ctx.fillStyle = '#14532d';
+  ctx.fillText('BACK', 0, 2*s);
+  ctx.restore();
+
+  G.reviewBackRect = { x: btnX - 12*s, y: btnY - 12*s, w: btnW + 24*s, h: btnH + 24*s };
+
+  ctx.restore();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+}
+
 function drawTeacher(){
   const s = S;
   ctx.save();
@@ -5265,6 +5492,11 @@ function update(dt, realDt){
         G.pendingSpeak = false;
         if (G.question) speakWord(G.question.word, true);
       }
+      // 复习：上一题答对后，等冷却动画播完再出本组下一题（无超时器，孩子慢点也没关系）
+      if (G.review && G.review.nextQ && !G.review.done && G.cooldown <= 0){
+        G.review.nextQ = false;
+        reviewAsk();
+      }
       break;
     }
     case 'recover': {
@@ -5411,7 +5643,7 @@ function render(){
     ctx.restore();
   }
 
-  const showBattle = G.state !== 'title' && G.state !== 'select' && G.state !== 'gameover' && G.state !== 'clear' && G.state !== 'cheer' && G.state !== 'advance' && G.state !== 'remedy';
+  const showBattle = G.state !== 'title' && G.state !== 'select' && G.state !== 'gameover' && G.state !== 'clear' && G.state !== 'cheer' && G.state !== 'advance' && G.state !== 'remedy' && G.state !== 'reviewDone';
   const showHud = G.state === 'play' || G.state === 'intro' || G.state === 'recover' || G.state === 'defeat' || G.state === 'counter' || G.state === 'cheer' || G.state === 'advance';
 
   if (showBattle) drawOptions();
@@ -5425,6 +5657,7 @@ function render(){
   if (G.state === 'clear') drawClear();
   if (G.state === 'remedy') drawRemedy();
   if (G.state === 'gameover') drawGameOver();
+  if (G.state === 'reviewDone') drawReviewDone();
   if (!G.teacher) drawChrome();
   if (G.teacher) drawTeacher();
   ctx.textAlign = 'left';
@@ -5490,6 +5723,11 @@ function onPointer(x, y){
   }
 
   if (G.state === 'select'){
+    // 今日复习入口（无到期词置灰不可点，spec：按钮 N 与到期总数一致）
+    if (G.reviewRect && inRect(G.reviewRect) && Store.dueWords(999).length){
+      startReview();
+      return;
+    }
     const hitCard = (G.selectRects || []).find(r =>
       x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
     if (hitCard){
@@ -5514,6 +5752,12 @@ function onPointer(x, y){
     if (r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h){
       restartGame();
     }
+    return;
+  }
+
+  // 复习结束页：只有 BACK 回选关（不自动跳关，spec 4.3）
+  if (G.state === 'reviewDone'){
+    if (G.reviewBackRect && inRect(G.reviewBackRect)) exitToSelect();
     return;
   }
 
