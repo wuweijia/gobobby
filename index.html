@@ -2430,27 +2430,47 @@ function startRound(){
 function picKey(x){ return (x && x.px) ? ('px:' + x.px) : (x && x.crayon) ? ('crayon:' + x.crayon) : ((x.es || []).join('|')); }
 function artLen(x){ return (x && x.px) ? 0 : (x && x.crayon) ? 1 : ((x && x.es) || []).length; }
 
+// 每词归入首次出现的 group，作为语义场来源（不额外维护近邻表）
+const GROUP_OF = (() => {
+  const m = {};
+  for (const g in BANK) for (const w of (BANK[g] || [])) if (!(w.w in m)) m[w.w] = g;
+  return m;
+})();
+
+// 干扰项评分：硬约束用 -Infinity 排除，软约束加权。同组权重最高（真正的辨义训练）。
+function decoyScore(word, x){
+  if (x.w === word.w) return -Infinity;
+  if (picKey(x) === picKey(word)) return -Infinity;
+  if (word.w.includes(x.w) || x.w.includes(word.w)) return -Infinity;
+  let s = 0;
+  if (GROUP_OF[x.w] && GROUP_OF[x.w] === GROUP_OF[word.w]) s += 3;
+  if (artLen(x) === artLen(word)) s += 1;
+  if (Math.abs(x.w.length - word.w.length) <= 2) s += 0.5;
+  return s;
+}
+
+// 自适应选项数：新词/未见过/stage0 → 2 选项（先建信心），熟练词 → 3 选项（上行）
+function optionCount(word){
+  const e = Store.data[word.w];
+  return (!e || e.stage === 0) ? 2 : 3;
+}
+
 function pickDecoys(word, base, n){
-  const targetKey = picKey(word);
-  const sameLen = [], otherLen = [];
+  const scored = [];
   for (const x of base){
-    if (x.w === word.w) continue;
+    const s = decoyScore(word, x);
+    if (s > -Infinity) scored.push({ x, s: s + Math.random() * 0.01 }); // 微噪声打散同分
+  }
+  scored.sort((a, b) => b.s - a.s);
+  const used = new Set([picKey(word)]);
+  const out = [];
+  for (const { x } of scored){
+    if (out.length >= n) break;
     const k = picKey(x);
-    if (k === targetKey) continue;
-    (artLen(x) === artLen(word) ? sameLen : otherLen).push(x);
+    if (used.has(k)) continue;
+    used.add(k); out.push(x);
   }
-  const used = new Set([targetKey]);
-  const picked = [];
-  for (const pool of [shuffle(sameLen), shuffle(otherLen)]){
-    for (const x of pool){
-      if (picked.length >= n) break;
-      const k = picKey(x);
-      if (used.has(k)) continue;
-      used.add(k);
-      picked.push(x);
-    }
-  }
-  return picked;
+  return out;
 }
 
 function ask(){
@@ -2460,7 +2480,8 @@ function ask(){
   const level = G.level || LEVELS[0];
   const levelPool = level.groups.flatMap(g => BANK[g] || []).filter(wordUsable);
   const base = levelPool.length >= 6 ? levelPool : ALL_WORDS.filter(wordUsable);
-  const opts = shuffle([word].concat(pickDecoys(word, base, 2)));
+  const n = optionCount(word);
+  const opts = shuffle([word].concat(pickDecoys(word, base, n - 1)));
   G.question = { word, opts };
   G.options = opts.map((o, i) => ({
     data: o,
