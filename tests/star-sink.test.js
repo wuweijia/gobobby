@@ -10,7 +10,7 @@ const M_KEY = 'ultraWordBattle.meta.v1';
 // 解锁阶梯（spec 4.5 契约，meta.test.js 同款钉死）
 const LADDER = [[6,'pal1'],[12,'pal2'],[20,'dex1'],[30,'pal3'],[42,'dex2'],[56,'dex3']];
 const plain = (v) => JSON.parse(JSON.stringify(v));
-const EMPTY = () => ({ stars:0, unlocks:[], stickers:{} });
+const EMPTY = () => ({ stars:0, unlocks:[] });
 
 function tap(X, r){ X.onPointer(r.x + r.w/2, r.y + r.h/2); }
 
@@ -42,12 +42,12 @@ module.exports = {
   cases: [
     // ===== 结算汇入 =====
     ['通关把 G.stars 累进 meta 且不减', () => {
-      const { X } = harness.load(); X.Store.meta = { stars:5, unlocks:[], stickers:{} };
+      const { X } = harness.load(); X.Store.meta = { stars:5, unlocks:[] };
       X.G.stars = 9; X.showClear();
       assert.strictEqual(X.Store.meta.stars, 14);
     }],
     ['同一批星重复 addStars 不重复解锁（解锁集合稳定）', () => {
-      const { X } = harness.load(); X.Store.meta = { stars:0, unlocks:[], stickers:{} };
+      const { X } = harness.load(); X.Store.meta = { stars:0, unlocks:[] };
       X.Store.addStars(6); X.Store.addStars(0);
       assert.deepStrictEqual(X.Store.meta.unlocks, ['pal1']);
     }],
@@ -128,20 +128,22 @@ module.exports = {
     }],
 
     // ===== loadMeta 脏值收紧（C-2：本 Task 起 total 会被渲染）=====
-    ['loadMeta 挡数组 stickers、挡有限负数/非有限负 stars（只增不减档不许负初值）', () => {
+    ['loadMeta 剥离旧档遗留 stickers 键、挡有限负数/非有限负 stars（只增不减档不许负初值）', () => {
       const { X, storeData } = harness.load();
+      // 本地旧档遗留的 stickers 脏数组（终审已裁该字段）：按键剥离，不连坐合法字段
       storeData[M_KEY] = JSON.stringify({ stars:12, unlocks:['pal1'], stickers:['apple'] });
       X.Store.loadMeta();
-      assert.deepStrictEqual(plain(X.Store.meta.stickers), {}, '数组不是合法贴纸集（typeof [] === object 的漏网）');
-      assert.strictEqual(X.Store.meta.stars, 12, '同档里合法的 stars 不能被连坐清掉');
-      storeData[M_KEY] = JSON.stringify({ stars:-50, unlocks:[], stickers:{} });
+      assert.deepStrictEqual(plain(X.Store.meta), { stars:12, unlocks:['pal1'] }, '遗留键不得残留；同档里合法的 stars 不能被连坐清掉');
+      X.Store.saveMeta();
+      assert.ok(!('stickers' in JSON.parse(storeData[M_KEY])), '剥离后再序列化，不得把遗留键写回去');
+      storeData[M_KEY] = JSON.stringify({ stars:-50, unlocks:[] });
       X.Store.loadMeta();
       assert.strictEqual(X.Store.meta.stars, 0, '有限负数 stars 必须归 0');
       assert.strictEqual(X.Store.addStars(3).total, 3, '归 0 后从 0 起算，而不是从 -50 爬坑');
-      storeData[M_KEY] = JSON.stringify({ stars:-Infinity, unlocks:[], stickers:{ a:1 } });
+      storeData[M_KEY] = JSON.stringify({ stars:-Infinity, unlocks:['pal1'] });
       X.Store.loadMeta();
       assert.strictEqual(X.Store.meta.stars, 0, '-Infinity 同样归 0');
-      assert.deepStrictEqual(plain(X.Store.meta.stickers), { a:1 }, '好字段保留');
+      assert.deepStrictEqual(plain(X.Store.meta.unlocks), ['pal1'], '好字段保留');
     }],
 
     // ===== 收集册浮层（RULING T9-3：select 态浮层，命中先于底层控件）=====
@@ -413,7 +415,7 @@ module.exports = {
     // T9-M2：PAL_UNLOCK 漏配一个 id 时，收集册的色板格不得每帧抛异常
     ['未映射的 palN id 只画灰格，不再让 drawCollection 每帧抛', () => {
       const { X } = harness.load();
-      X.Store.meta = { stars:999, unlocks:['pal99'], stickers:{} };
+      X.Store.meta = { stars:999, unlocks:['pal99'] };
       X.UNLOCK_STEPS.push([999,'pal99']);
       assert.strictEqual(X.isUnlocked('pal99'), true, '已解锁才会走进读 p.body 的分支');
       assert.strictEqual(X.PAL_UNLOCK['pal99'], undefined, '故意造一个没有映射的 id');

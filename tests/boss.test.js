@@ -11,7 +11,7 @@
 const assert = require('assert');
 const harness = require('./harness');
 
-const EMPTY = () => ({ stars:0, unlocks:[], stickers:{} });
+const EMPTY = () => ({ stars:0, unlocks:[] });
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 // 从关卡词库取 n 个不重复可用词（mini.test.js miniWords 同源手法）

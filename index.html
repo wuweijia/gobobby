@@ -1011,7 +1011,7 @@ const APP_VERSION = 'v1.3';
 // 每个词记录：见了几次、答对几次、下次该复习的时间、当前熟练度等级(0..5)
 const PROGRESS_KEY = 'ultraWordBattle.progress.v1';
 const SETTINGS_KEY = 'ultraWordBattle.settings.v1';
-// 跨局成长档（spec 4.5）：累计星 / 已解锁 / 贴纸。刻意与 progress 分键，
+// 跨局成长档（spec 4.5）：累计星 / 已解锁。刻意与 progress 分键，
 // 因为 Store.data 会被词表遍历（levelStat / dueWords / buildWordQueue）整表扫，混进非词字段就脏了。
 const META_KEY = 'ultraWordBattle.meta.v1';
 // 固定解锁阶梯（spec 4.5 的 sink 表，温和不劝退）。id 与顺序是 Task 9 收集册读取的契约，
@@ -1024,7 +1024,7 @@ const REVIEW_STEPS = [10, 30, 1440, 2880, 5760, 10080, 20160];
 const Store = {
   data: null,
   settings: null,
-  meta: { stars:0, unlocks:[], stickers:{} },   // 跨局成长档（loadMeta 会在 boot 时覆盖成存档值或默认）
+  meta: { stars:0, unlocks:[] },   // 跨局成长档（loadMeta 会在 boot 时覆盖成存档值或默认）。持久贴纸字段已删：全代码零读写消费者，裁定见 spec 4.5，勿"顺手补回"
 
   load(){
     try {
@@ -1056,14 +1056,14 @@ const Store = {
       const raw = localStorage.getItem(META_KEY);
       m = raw ? JSON.parse(raw) : null;
     } catch(e){ m = null; }
-    if (!m || typeof m !== 'object' || Array.isArray(m)) m = { stars:0, unlocks:[], stickers:{} };
+    if (!m || typeof m !== 'object' || Array.isArray(m)) m = { stars:0, unlocks:[] };
     // 字段级默认：stars 必须是有限正数——本档只增不减，Task 9 起 total 会被直接渲染，
     // 负数（即便有限）会让收集册显示一个不可能的读数；非数字则会让 addStars 的 += 变字符串拼接。
-    // stickers 必须挡数组：typeof [] === 'object'，否则脏档会让贴纸集按字典语义被读写。
-    this.meta = m;
+    // v1 形状恒为 stars/unlocks 两字段：本地旧档多出来的键（含已裁掉的贴纸集，数组脏值也算）
+    // 在这里按已知键拷贝直接丢弃，saveMeta 永不再写回（迁移锁由 tests/meta.test.js 钉死）。
+    this.meta = { stars:m.stars, unlocks:m.unlocks };
     this.meta.stars = (typeof m.stars === 'number' && isFinite(m.stars) && m.stars > 0) ? m.stars : 0;
     if (!Array.isArray(m.unlocks)) this.meta.unlocks = [];
-    if (!m.stickers || typeof m.stickers !== 'object' || Array.isArray(m.stickers)) this.meta.stickers = {};
   },
 
   saveMeta(){
@@ -1090,7 +1090,7 @@ const Store = {
   // 视图态（G.stats / G.review / G.round / 到期数缓存）留给 Teacher 面板的接线去清。
   resetAll(){
     this.data = {}; this.save();
-    this.meta = { stars:0, unlocks:[], stickers:{} }; this.saveMeta();
+    this.meta = { stars:0, unlocks:[] }; this.saveMeta();
   },
 
   entry(word){
@@ -3099,7 +3099,7 @@ function miniNext(state){
   if (G.soundOn) Pron.say(nx.w, 'en-US', { rate: 0.78, pitch: 1.02, cancel: false });
 }
 
-// 点对时的庆祝反馈：真正的星星/贴纸记账是 Task 8/9，届时直接包这一层（唯一 hook 点）
+// 点对时的庆祝反馈：星/贴纸记账在复习与 cheer/clear 结算层和 Store.meta 里，本函数只是反馈、不做记账
 function miniCelebrate(){
   G.starPop = 1;
   AudioFX.chime();

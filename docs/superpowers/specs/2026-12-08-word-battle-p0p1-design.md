@@ -178,9 +178,14 @@ dueWords(limit = 12)  // 跨全部 LEVELS，Store.isDue 且 stage < 5，按 due 
 
 ```js
 { stars: 0,            // 累计星，只增不减
-  unlocks: [],         // 已解锁 id
-  stickers: {} }       // word -> count
+  unlocks: [] }        // 已解锁 id
 ```
+
+**终审修订（裁掉 `stickers`）**：原 schema 定义了 `stickers: {}  // word -> count`，但本节 sink 表只落
+stars→解锁，没有任何写入/读取该持久字段的消费者——§4.4 要求的只是逐点贴纸反馈，会话态
+`G.review.stickers` 与 mini 层已满足。真正的持久贴纸集需要给 `drawCollection` 新增展示面并做设备级
+视觉验收，超出本 harness 可验证范围，故推迟为后续任务而不是带死字段上线。后果：`v1` 键在读取时会
+按已知键拷贝，静默剥离任何本地旧档遗留的 `stickers` 字段（迁移锁见 `tests/meta.test.js`）。
 
 **来源**：每只怪兽所得星之和（含 Boss/连击加成）累加进 `meta.stars`；本关 9 星条仍按局显示。
 
