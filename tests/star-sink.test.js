@@ -207,13 +207,29 @@ module.exports = {
     }],
     ['离开地图一律收起收集册：startGame / restartGame / exitToSelect（Task 6 清 G.review 的先例位）', () => {
       const { X } = harness.load();
-      X.G.collection = true; X.startGame();
+      // 先把浮层真的画出来，否则矩形还是初始空值，"清空"断言会假通过（T9-M3 的要点）。
+      const openCollection = () => {
+        X.G.state = 'select'; X.G.collection = true; X.render();
+        assert.ok(X.G.collPanel && X.G.collClose && X.G.collRects.length === 6, '浮层矩形应已写出');
+      };
+      openCollection();
+      X.startGame();
       assert.strictEqual(X.G.collection, false, 'startGame 收起');
-      X.G.collection = true; X.restartGame();
+      // T9-M3：三处出口都必须把浮层命中矩形一起清掉（旧写法只有 exitToSelect 清，
+      // 残留的 collRects/collClose 会让下一次浮层渲染前仍有"幽灵命中区"）。
+      assert.strictEqual(X.G.collPanel, null, 'startGame 清面板矩形');
+      assert.strictEqual(X.G.collClose, null, 'startGame 清 ✕ 矩形');
+      assert.deepStrictEqual(plain(X.G.collRects), [], 'startGame 清格子矩形');
+      openCollection(); X.restartGame();
       assert.strictEqual(X.G.collection, false, 'restartGame 收起');
-      X.G.collection = true; X.exitToSelect();
+      assert.strictEqual(X.G.collPanel, null, 'restartGame 清面板矩形');
+      assert.strictEqual(X.G.collClose, null, 'restartGame 清 ✕ 矩形');
+      assert.deepStrictEqual(plain(X.G.collRects), [], 'restartGame 清格子矩形');
+      openCollection(); X.exitToSelect();
       assert.strictEqual(X.G.collection, false, 'exitToSelect 收起');
       assert.strictEqual(X.G.collClose, null, '收起时清掉浮层命中矩形');
+      assert.strictEqual(X.G.collPanel, null);
+      assert.deepStrictEqual(plain(X.G.collRects), []);
     }],
     ['极窄/矮屏 smoke：COLLECTION 入口与浮层控件落在屏内', () => {
       const { X, sandbox } = harness.load();
@@ -231,8 +247,113 @@ module.exports = {
         assert.ok(inScreen(X.G.collPanel), w + 'x' + h + ' 面板跑出屏');
         assert.ok(X.G.collRects.length === 6 && X.G.collRects.every(inScreen),
           w + 'x' + h + ' 收集册格子跑出屏');
+        // T9-M1：REVIEW / COLLECTION 是同一条带的并排两枚胶囊，"互不重叠"目前只由
+        // 构造保证（colX = rvX + rvW + btnGap）。这里把它钉成断言，防止以后有人把
+        // 两条按钮改成叠放或让 pairW 少算一个 gap 而让复习按钮吞掉 COLLECTION 的点击。
+        assert.ok(X.G.reviewRect, w + 'x' + h + ' 应写出 REVIEW 按钮');
+        assert.ok(X.G.reviewRect.x + X.G.reviewRect.w <= X.G.collRect.x,
+          w + 'x' + h + ' REVIEW 与 COLLECTION 横向重叠：' +
+          JSON.stringify(plain(X.G.reviewRect)) + ' vs ' + JSON.stringify(plain(X.G.collRect)));
         X.G.collection = false;
       }
+    }],
+
+    // ===== Task 10：13 格星条（RULING T10-2）=====
+    // 星条几何必须是纯函数：Proxy ctx 里 fillText/画圆都不可观测，只能验数学与读数文案。
+    ['starStripLayout：13 格星条永不自交（2*starR <= spacing）', () => {
+      const { X } = harness.load();
+      assert.strictEqual(typeof X.starStripLayout, 'function', '星条几何必须是导出的纯函数');
+      for (const barW of [900, 640, 460, 300, 211, 210, 120, 0]){
+        for (const s of [0.7, 0.85, 1, 1.3]){
+          const lay = X.starStripLayout(s, 0, barW, 13, 7);
+          assert.ok(['pips','text'].includes(lay.mode), 'mode 只能是 pips/text：' + JSON.stringify(plain(lay)));
+          assert.ok(Number.isFinite(lay.spacing) && Number.isFinite(lay.starR), '几何必须有限：' + barW + '/' + s);
+          if (lay.mode === 'pips'){
+            assert.ok(lay.starR > 0 && lay.spacing > 0, 'pips 模式下步长与半径必须为正');
+            assert.ok(2*lay.starR <= lay.spacing + 1e-9,
+              '星格重叠：barW=' + barW + ' s=' + s + ' → ' + JSON.stringify(plain(lay)));
+          }
+        }
+      }
+    }],
+    ['starStripLayout：步长跌破可辨识下限时退化为 ★ n/max 数字读数', () => {
+      const { X } = harness.load();
+      const wide = X.starStripLayout(1, 0, 600, 13, 5);
+      assert.strictEqual(wide.mode, 'pips');
+      assert.strictEqual(wide.maxStars, 13);
+      assert.strictEqual(wide.count, 5);
+      assert.strictEqual(wide.overflow, 0);
+      assert.strictEqual(wide.areaW, 600 - 210, '星条可用宽度 = barW - 210*s（与 drawHud 的心形带一致）');
+      assert.ok(Math.abs(wide.spacing - wide.areaW/13) < 1e-9, '步长按 13 格分，而不是硬编码 9');
+      assert.ok(Math.abs(wide.starR - Math.min(13, wide.spacing*0.42)) < 1e-9, '半径随步长收缩');
+      // 恰好落在下限上 → pips；差一点 → text
+      const edge = X.starStripLayout(1, 0, 210 + 13*12, 13, 3);
+      assert.strictEqual(edge.mode, 'pips');
+      assert.strictEqual(X.starStripLayout(1, 0, 210 + 13*12 - 1, 13, 3).mode, 'text');
+      // 负/零可用宽度（极窄分屏）绝不能给出负步长的星格
+      assert.strictEqual(X.starStripLayout(0.7, 0, 120, 13, 3).mode, 'text');
+      assert.strictEqual(X.starStripLayout(0.7, 0, 0, 13, 3).mode, 'text');
+    }],
+    ['starStripLayout：count 夹在 [0, maxStars]，溢出走 +N 而不是第 14 个格', () => {
+      const { X } = harness.load();
+      const over = X.starStripLayout(1, 0, 600, 13, 15);
+      assert.strictEqual(over.count, 13, '星格最多画 13 个');
+      assert.strictEqual(over.overflow, 2, '多出来的 2 星走 +N 标签');
+      assert.strictEqual(X.starStripLayout(1, 0, 600, 13, -3).count, 0, '脏负数不会画出反向格');
+      assert.strictEqual(X.starStripLayout(1, 0, 600, 0, 4).maxStars, 1, 'maxStars 脏值兜底为 1 格');
+    }],
+    ['五档视口实测：drawHud 写出的 13 格几何不自交', () => {
+      const { X, sandbox, textLog } = harness.load();
+      const seen = {};
+      for (const [w, h] of [[320, 568], [375, 812], [768, 1024], [1024, 768], [1280, 800]]){
+        sandbox.window.innerWidth = w; sandbox.window.innerHeight = h;
+        X.resize();
+        X.startGame();
+        X.G.stars = 13;
+        X.G.state = 'play';
+        X.render();
+        const lay = plain(X.G.starLayout);
+        assert.ok(lay, w + 'x' + h + ' drawHud 必须写出星条几何（G.starLayout）');
+        assert.strictEqual(lay.maxStars, 13, w + 'x' + h + ' HUD 上限不再硬编码 9');
+        if (lay.mode === 'pips'){
+          assert.ok(lay.starR > 0 && lay.spacing > 0, w + 'x' + h + ' 星格几何非正：' + JSON.stringify(lay));
+          assert.ok(2*lay.starR <= lay.spacing + 1e-9, w + 'x' + h + ' 星格重叠：' + JSON.stringify(lay));
+          assert.ok(lay.areaX + lay.spacing*(13 - 0.5) <= lay.barX + lay.barW + 1e-6,
+            w + 'x' + h + ' 第 13 格越出 HUD 条：' + JSON.stringify(lay));
+        } else {
+          const txt = textLog.filter(t => /^★\s*\d+\/\d+$/.test(t));
+          assert.ok(txt.length, w + 'x' + h + ' 退化模式要写出 ★ n/max 读数');
+          assert.ok(txt.some(t => t.replace(/\s/g, '') === '★13/13'),
+            w + 'x' + h + ' 读数应显示 13/13，实得 ' + JSON.stringify(txt));
+        }
+        seen[w + 'x' + h] = lay.mode;
+        X.G.stars = 15; X.render();
+        if (seen[w + 'x' + h] === 'pips'){
+          assert.ok(textLog.some(t => t === '+' + (15 - 13)), w + 'x' + h + ' pips 模式超上限要亮 +N');
+        }
+      }
+      // 至少 3 档（平板横竖屏）真的画格子，否则这条测试等于什么都没验
+      assert.ok(Object.values(seen).filter(m => m === 'pips').length >= 3, JSON.stringify(seen));
+    }],
+    // T9-M2：PAL_UNLOCK 漏配一个 id 时，收集册的色板格不得每帧抛异常
+    ['未映射的 palN id 只画灰格，不再让 drawCollection 每帧抛', () => {
+      const { X } = harness.load();
+      X.Store.meta = { stars:999, unlocks:['pal99'], stickers:{} };
+      X.UNLOCK_STEPS.push([999,'pal99']);
+      assert.strictEqual(X.isUnlocked('pal99'), true, '已解锁才会走进读 p.body 的分支');
+      assert.strictEqual(X.PAL_UNLOCK['pal99'], undefined, '故意造一个没有映射的 id');
+      X.G.state = 'select'; X.G.collection = true;
+      X.render();   // 旧写法：PALETTES[undefined % 6] → p=undefined → p.body 抛 TypeError
+      assert.strictEqual(X.G.collRects.length, 7, '6 格 + 1 个未映射格都要画出来');
+    }],
+    ['通关页星条分母跟 maxStars 走（13 而非 MONSTERS_PER_LEVEL*3=9）', () => {
+      const { X, textLog } = harness.load();
+      X.Store.meta = EMPTY();
+      X.G.stars = 11; X.showClear(); X.render();
+      const den = textLog.filter(t => /★ × \d+ \/ \d+/.test(t));
+      assert.ok(den.length, '结算页要画星条读数');
+      assert.ok(den.some(t => t.indexOf('/ 13') > 0), '分母必须是 13，实得 ' + JSON.stringify(den));
+      assert.ok(!den.some(t => /\/ 9$/.test(t)), '不得再出现旧的硬编码 9 分母');
     }],
   ],
 };

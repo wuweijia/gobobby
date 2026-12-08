@@ -1135,11 +1135,16 @@ function buildWordQueue(level, count){
 }
 
 // ===== Round Runner：与表现无关的一轮答题内核，battle/review/mini 共用 =====
+// carryCombo（RULING T10-1）：连击在**同一关的怪兽之间**携带，否则每只怪兽只有 3 题，
+// round.maxCombo 永远到不了 5，"5 连击额外星"就是死内容。maxCombo 一起播种，
+// 携带值本身就算进本只的历史最高连击。只有 mode==='battle' 的上一个回合会被携带，
+// 见 startRound；review/mini 永远从 0 起步。lastDamage 是本轮决定、留给 impact 消费的伤害。
 function makeRound(cfg){
+  const carry = Math.max(0, (cfg.carryCombo || 0) | 0);
   return {
     words: cfg.words, mode: cfg.mode || 'battle',
-    idx: 0, wrong: 0, qWrong: 0, combo: 0, maxCombo: 0,
-    stats: {}, done: false,
+    idx: 0, wrong: 0, qWrong: 0, combo: carry, maxCombo: carry,
+    stats: {}, done: false, lastDamage: 0,
   };
 }
 
@@ -1165,13 +1170,18 @@ function roundResult(round, q, correct, now){
   let hint = null, damage = 0, next = { advance:false, done:false };
   if (correct){
     round.combo++; if (round.combo > round.maxCombo) round.maxCombo = round.combo;
-    damage = battle ? 1 : 0;
+    // 连击必杀（spec 4.6）：3 连击起本次攻击掉 2 血。必须在 round.combo++ 之后判。
+    damage = battle ? (round.combo >= 3 ? 2 : 1) : 0;
+    // 伤害的唯一事实来源：impact 只读 lastDamage，不再自己 --hp（非 battle 恒 0，
+    // 因为复习/mini 不建攻击，兜底见 impact 的 ||1）。
+    round.lastDamage = damage;
     round.qWrong = 0;
     round.idx++;
     next = { advance:true, done: round.idx >= round.words.length };
     if (next.done) round.done = true;
   } else {
     round.combo = 0; round.wrong++; round.qWrong++;
+    round.lastDamage = 0;      // 答错不伤害：清掉上一击的必杀余量
     hint = round.qWrong >= 2 ? 'glow' : 'voice';
   }
   return { correct, damage, hint, next };
@@ -2233,6 +2243,11 @@ const G = {
   roundNo: 1,      // 本关当前第几只怪兽（HUD 1/3、cheer 标题、LEVEL CLEAR 判定）
   round: null,     // Round Runner 内核实例：每只怪兽一个，startRound 置 null 后由 ask 懒建
   stars: 0,
+  // 一关星条上限（HUD/结算页的分母）：普通每只 3 基础 +1 连击 = 4，Task 11 的 Boss 5 → 4+4+5=13。
+  // 旧的 9（MONSTERS_PER_LEVEL*3）硬编码在 drawHud 与 drawClear，Task 10 起统一读这里。
+  maxStars: 13,
+  // 星条几何（drawHud 每帧写）：vm 测试里 Proxy ctx 看不见 fillText/画圆，只能从这里验布局
+  starLayout: null,
   gold: false,
   heroIndex: 0,
   levelIdx: 0,
@@ -2454,9 +2469,12 @@ function popMonster(){
   G.ultra.poseT = 0;
 }
 
-// 每只怪兽按本只答错次数给 1~3 星：一关 3 只，满星 9
+// 每只怪兽按本只答错次数给 1~3 星；本只历史最高连击 ≥5 再 +1 星（spec 4.6）。
+// wrongTries 是"每只"独立计数（startRound 归零），maxCombo 则跨只携带（RULING T10-1），
+// 所以普通怪单只上限 4 星 → 一关 3 只 = 13（G.maxStars）。Boss 的 +1 归 Task 11。
 function awardMonsterStars(){
-  const n = Math.max(1, 3 - G.wrongTries);
+  const comboBonus = (G.round && G.round.maxCombo >= 5) ? 1 : 0;
+  const n = Math.max(1, 3 - G.wrongTries) + comboBonus;
   G.stars += n;
   G.starPop = 1;
   AudioFX.chime();
@@ -2517,9 +2535,12 @@ function startGame(){
   G.round = null;
   G.review = null;   // 战斗开始：复习分派必须彻底失效（answer() 按 G.review 分派）
   G.collection = false;   // 收集册是选关页浮层（Task 9）：离开地图即收起（RULING T9-3）
+  // T9-M3：浮层命中矩形与 collection 态一起清，和 exitToSelect 对齐（否则残留格子继续吞点击）
+  G.collPanel = null; G.collClose = null; G.collRects = [];
   G.stars = 0;
+  G.maxStars = 13;   // 连击额外星 + Task 11 的 Boss 星：4+4+5，星条不再硬编码 9
   G.gold = false;
-  G.combo = 0;
+  G.combo = 0;       // 新一局连击从 0 起步（跨只携带的种子也在这里归零）
   G.particles = [];
   G.confetti = [];
   G.banner = null;
@@ -2578,7 +2599,12 @@ function startRound(){
   G.qWrong = 0;
   G.hintGlow = 0;
   G.level = level;
-  G.combo = 0;
+  // 连击跨怪兽携带（RULING T10-1）：makeRound 按只重建，若每只都从 0 起步，一关 3 词的
+  // maxCombo 永远够不到 5，"5 连击额外星"就是死内容，且 3 连击必杀只会落在致命一击上。
+  // 只认上一个 **battle** 回合：复习/mini 把 G.round 换成自己的 runner，绝不给战斗充能。
+  // G.combo 同时是这次携带的种子与 HUD 显示位（answer() 结算后仍从内核同步回来），
+  // 因此不引入第二条连击事实来源。错题数/qWrong 保持按只归零——星数公式每只独立算。
+  G.combo = (G.round && G.round.mode === 'battle') ? (G.round.combo || 0) : 0;
   G.question = null;
   G.round = null;   // 新怪兽 → 新 Round Runner（ask() 里懒建，整只怪兽共享，combo/错题数跨题累积）
   G.review = null;  // 教师面板切关等旁路也从这里过：任何战斗回合开始都终结复习会话
@@ -2656,8 +2682,10 @@ function pickDecoys(word, base, n){
 function ask(){
   const m = G.monster;
   if (!m) return;
-  // G.round 每只怪兽只建一次（startRound 置 null 后这里懒建），整只怪兽共享 combo/错题数
-  if (!G.round) G.round = makeRound({ words: m.words, mode:'battle' });
+  // G.round 每只怪兽只建一次（startRound 置 null 后这里懒建），整只怪兽共享 combo/错题数。
+  // carryCombo 取 G.combo：startRound 已按上一个 battle 回合写好携带种子（RULING T10-1），
+  // 此刻内核还不存在，G.combo 就是那个种子而不是别的什么第二事实来源。
+  if (!G.round) G.round = makeRound({ words: m.words, mode:'battle', carryCombo: G.combo });
   G.round.words = m.words;
   G.round.stats = G.stats; // 统计直接落在整局累计的 G.stats 上（missedThisRun / 教师面板读它）
   const level = G.level || LEVELS[0];
@@ -2775,7 +2803,11 @@ function impact(){
   m.squash = kind === 'kick' ? 1.45 : 1.25;
   m.knock = kind === 'kick' ? 1.9 : 1.35;
   m.flash = 1;
-  const killed = --m.hp <= 0;
+  // 伤害由内核决定（roundResult 写 round.lastDamage）：必杀一击掉 2 血。
+  // 兜底 ||1 保住"没有内核结论时仍是一点伤害"的旧语义，绝不允许 0 伤害的哑炮。
+  const dmg = (G.round && G.round.lastDamage) || 1;
+  m.hp -= dmg;
+  const killed = m.hp <= 0;
   G.strike = null;
   if (killed){
     // 致命一击不再补读：紧接着的庆祝/结算会复习这只怪兽的全部单词，避免末词被连读两次
@@ -2995,13 +3027,15 @@ function restartGame(){
   G.overT = 0;
   G.overPhase = 0;
   G.stars = 0;
+  G.maxStars = 13;   // 同 startGame：星条上限 13（4+4+5）
   G.gold = false;
   G.roundNo = 1;
   G.round = null;
   G.review = null;   // 同 startGame：重开战斗前终结复习分派
   G.collection = false;   // 同 startGame：收起收集册浮层（Task 9）
+  G.collPanel = null; G.collClose = null; G.collRects = [];   // T9-M3：同 startGame/exitToSelect
   G.stats = {};
-  G.combo = 0;
+  G.combo = 0;       // 同 startGame：连击与跨只携带种子一起归零
   G.particles = [];
   G.beam = null;
   G.strike = null;
@@ -4174,6 +4208,30 @@ function drawOptions(){
   ctx.textBaseline = 'alphabetic';
 }
 
+// ===== 星条几何（Task 10 / RULING T10-2）=====
+// 一关最多 13 星，但 HUD 星条的可用宽度只有 barW - 210*s：竖屏小尺寸下连旧的 9 格都已经
+// 挤成负步长（星格反向叠出去、盖住心形血条），13 格更不可能画开。所以把几何抽成纯函数：
+//   步长 >= STAR_PIP_MIN_GAP*s 才画格子，且半径随步长收缩（2R <= spacing 永不自交）；
+//   跌破下限退化成 "★ n/max" 一行数字读数。drawHud 只消费这里算出的几何，测试也走同一条数学
+//   （vm 里 ctx 是 Proxy 桩，画圆与 fillText 都不可观测，G.starLayout 是唯一的实测入口）。
+// areaX 的心形带偏移沿用 G.maxHp —— 与 drawHud 画心用的是同一处事实，避免两条偏移各自漂移。
+const STAR_PIP_MIN_GAP = 12;
+function starStripLayout(s, barX, barW, maxStars, stars){
+  const slots = Math.max(1, Math.round(maxStars) || 0);
+  const got = Math.max(0, Math.round(stars) || 0);
+  const areaX = barX + 100*s + (G.maxHp || 3) * 28 * s + 14*s;
+  const areaW = barX + barW - areaX - 12*s;
+  const spacing = areaW / slots;
+  const starR = Math.min(13*s, spacing * 0.42);
+  const pips = spacing >= STAR_PIP_MIN_GAP*s && starR > 0;
+  return {
+    mode: pips ? 'pips' : 'text',
+    spacing: pips ? spacing : 0, starR: pips ? starR : 0,
+    count: Math.min(got, slots), overflow: Math.max(0, got - slots), total: got,
+    areaX, areaW, maxStars: slots, s, barX, barW,
+  };
+}
+
 function drawHud(){
   const s = S;
   ctx.save();
@@ -4253,37 +4311,51 @@ function drawHud(){
   }
 
   if (!rv){
-    const count = Math.min(G.stars, 9);
-    const starR = 13*s;
-    const starAreaX = barX + 100*s + G.maxHp * 28 * s + 14*s;
-    const starAreaW = barX + barW - starAreaX - 12*s;
-    const spacing = starAreaW / 9;
-    for (let i=0; i<9; i++){
-      const sx = starAreaX + spacing*(i+0.5);
-      const sy = barY + barH/2;
-      const on = i < count;
-      const pop = (i === count-1) ? 1 + G.starPop*0.5 : 1;
-      ctx.save();
-      ctx.translate(sx, sy);
-      ctx.scale(pop, pop);
-      ctx.beginPath();
-      starPath(0, 0, starR, starR*0.44, 5, -Math.PI/2);
-      ctx.fillStyle = on ? '#ffcb3d' : 'rgba(150,180,205,0.28)';
-      ctx.fill();
-      if (on){
-        ctx.strokeStyle = '#f3a712';
-        ctx.lineWidth = 1.6*s;
-        ctx.stroke();
+    // 星格数 = G.maxStars（Task 10 起 13，不再硬编码 9）；装不下就换成一行数字读数
+    const lay = starStripLayout(s, barX, barW, G.maxStars, G.stars);
+    G.starLayout = lay;
+    if (lay.mode === 'pips'){
+      const starR = lay.starR;
+      for (let i=0; i<lay.maxStars; i++){
+        const sx = lay.areaX + lay.spacing*(i+0.5);
+        const sy = barY + barH/2;
+        const on = i < lay.count;
+        const pop = (i === lay.count-1) ? 1 + G.starPop*0.5 : 1;
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.scale(pop, pop);
+        ctx.beginPath();
+        starPath(0, 0, starR, starR*0.44, 5, -Math.PI/2);
+        ctx.fillStyle = on ? '#ffcb3d' : 'rgba(150,180,205,0.28)';
+        ctx.fill();
+        if (on){
+          ctx.strokeStyle = '#f3a712';
+          ctx.lineWidth = Math.min(1.6*s, starR*0.3);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
-      ctx.restore();
+    } else {
+      // 数字读数靠 HUD 条右端对齐（不向左叠进心形血条），字号按可用宽度收，绝不吹破条外
+      const txt = '★ ' + lay.total + '/' + lay.maxStars;
+      const size = Math.max(11, Math.min(18*s, (barW - 100*s) > 0 ? (barW - 100*s)/Math.max(4, txt.length*0.62) : 11*s));
+      ctx.font = `800 ${size}px ${FONT}`;
+      ctx.fillStyle = '#f0a500';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, barX + barW - 14*s, barY + barH/2);
     }
-    if (G.stars > 9){
+    // 溢出标签（超过 maxStars 的星）只在格子模式出现：数字读数本身就写着 n/max，
+    // 再叠一个 +N 会和它在同一点位打架。
+    if (lay.overflow > 0 && lay.mode === 'pips'){
       ctx.font = `800 ${18*s}px ${FONT}`;
       ctx.fillStyle = '#f0a500';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
-      ctx.fillText('+' + (G.stars - 9), barX + barW - 16*s, barY + barH/2);
+      ctx.fillText('+' + lay.overflow, barX + barW - 16*s, barY + barH/2);
     }
+  } else {
+    G.starLayout = null;   // 复习态画的是贴纸进度条，别把上一场的星条几何留给测试读到
   }
 
   ctx.textAlign = 'left';
@@ -5033,17 +5105,19 @@ function drawCollection(){
     ctx.stroke();
     const mcx = cx0 + gw/2, mcy = cy0 + gh*0.44;
     if (/^pal\d+$/.test(id)){
+      // T9-M2：与 drawUnlockIcon 同一套兜底 —— 阶梯里出现未映射/越界的 palN 时
+      // PALETTES[...] 会是 undefined，裸读 p.body 每帧抛异常（整屏黑）。
       const p = PALETTES[PAL_UNLOCK[id] % PALETTES.length];
       const r = Math.min(gw, gh) * 0.30;
       ctx.save();
       if (!open) ctx.globalAlpha = 0.45;
-      circle(mcx, mcy, r, open ? p.body : '#8aa0b8');
+      circle(mcx, mcy, r, (open && p) ? p.body : '#8aa0b8');
       ctx.beginPath();
       ctx.lineWidth = Math.max(3, r*0.22);
-      ctx.strokeStyle = open ? p.dark : '#6f8199';
+      ctx.strokeStyle = (open && p) ? p.dark : '#6f8199';
       ctx.arc(mcx, mcy, r, 0, TAU);
       ctx.stroke();
-      if (open){
+      if (open && p){
         circle(mcx - r*0.32, mcy - r*0.38, r*0.26, p.light);   // 高光点：色板一眼可辨
         circle(mcx + r*0.34, mcy + r*0.20, r*0.18, p.belly);
       }
@@ -5395,7 +5469,9 @@ function drawClear(){
 
   ctx.font = `900 ${26*s}px ${FONT}`;
   ctx.fillStyle = '#ffd85c';
-  const starTxt = '★ × ' + G.stars + ' / ' + (MONSTERS_PER_LEVEL*3);
+  // 分母走 G.maxStars（Task 10 起 13）：MONSTERS_PER_LEVEL*3=9 是连击加成之前的历史值，
+  // 只留在注释里作历史，画面上不得再出现（否则连击多出来的星在结算页看不见）。
+  const starTxt = '★ × ' + G.stars + ' / ' + (G.maxStars || MONSTERS_PER_LEVEL*3);
   const starY = headY + headSize + mh + 62*s;
   const unl = G.clearUnlock || [];
   if (unl.length){

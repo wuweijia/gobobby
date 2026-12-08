@@ -15,7 +15,7 @@ function extractScript(html){
 }
 
 const EXPORTS = '{G,Store,BANK,LEVELS,ALL_WORDS,PALETTES,LEVEL_MONSTERS,REVIEW_STEPS,' +
-  'wordUsable,picKey,artLen,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,optionCount,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,miniTap,miniNext,miniTick,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES}';
+  'wordUsable,picKey,artLen,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,optionCount,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,miniTap,miniNext,miniTick,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound}';
 
 function load(opts){
   opts = opts || {};
@@ -38,8 +38,14 @@ function load(opts){
   const unsched = (id) => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); };
 
   const grad = { addColorStop() {} };
+  // 画面文字记录：Proxy 的兜底 noop 会让 fillText 完全不可观测（Task 10 的星条
+  // "+N / ★ n/max" 读数与通关页的 x/maxStars 分母都只能从文字里验），所以在
+  // target 上显式挂一个收集器——其余 ctx 方法仍走兜底 noop，行为不变。
+  const textLog = [];
   const ctxStub = new Proxy({
     canvas: null,
+    fillText: (t) => { textLog.push(String(t)); },
+    strokeText: (t) => { textLog.push(String(t)); },
     measureText: (t) => ({ width: String(t).length * 10 }),
     createLinearGradient: () => grad, createRadialGradient: () => grad,
     createImageData: (w,h) => ({ data: new Uint8ClampedArray(w*h*4) }),
@@ -110,7 +116,7 @@ function load(opts){
     await new Promise(r => setImmediate(r));
   }
   return {
-    X: sandbox.__X, sandbox, storeData,
+    X: sandbox.__X, sandbox, storeData, textLog,
     flushClock, advance, setNow:(ms)=>{now=ms;}, getNow:()=>now,
     audioLog, speechLog,
     setAudioMode:(m)=>{audioMode=m;}, setProtocol:(p)=>{sandbox.location.protocol=p;},
