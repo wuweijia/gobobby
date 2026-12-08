@@ -3,3 +3,5 @@
 __pycache__/
 # Local secrets written by `elevenlabs onboard`
 /.env
+# SDD scratch (ledger, briefs, reports) — never part of the game build
+/.superpowers/
