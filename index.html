@@ -974,11 +974,13 @@ const Store = {
       m = raw ? JSON.parse(raw) : null;
     } catch(e){ m = null; }
     if (!m || typeof m !== 'object' || Array.isArray(m)) m = { stars:0, unlocks:[], stickers:{} };
-    // 字段级默认：stars 必须是有限数字，否则 addStars 的 += 会变成字符串拼接
+    // 字段级默认：stars 必须是有限正数——本档只增不减，Task 9 起 total 会被直接渲染，
+    // 负数（即便有限）会让收集册显示一个不可能的读数；非数字则会让 addStars 的 += 变字符串拼接。
+    // stickers 必须挡数组：typeof [] === 'object'，否则脏档会让贴纸集按字典语义被读写。
     this.meta = m;
-    this.meta.stars = (typeof m.stars === 'number' && isFinite(m.stars)) ? m.stars : 0;
+    this.meta.stars = (typeof m.stars === 'number' && isFinite(m.stars) && m.stars > 0) ? m.stars : 0;
     if (!Array.isArray(m.unlocks)) this.meta.unlocks = [];
-    if (!m.stickers || typeof m.stickers !== 'object') this.meta.stickers = {};
+    if (!m.stickers || typeof m.stickers !== 'object' || Array.isArray(m.stickers)) this.meta.stickers = {};
   },
 
   saveMeta(){
@@ -1088,6 +1090,21 @@ const Store = {
   }
 };
 Store.load();
+
+// ===== 跨局解锁 id → 资源映射（Task 9 收集册 / 怪兽配色门槛）=====
+// RULING T9-1b：取色基础池恒为 PALETTES 索引 0/1/2（保住 startRound「同一关 3 只配色互不相同」
+// 的老不变量，且新档绝不漏出锁定配色）；pal1/pal2/pal3 各「追加」一套，池 3→4→5→6，
+// 解锁在游戏里看得见。dex1/dex2/dex3 → 图鉴页：7 造型按关卡造型顺序切 [3,2,2]（spec 4.5 的
+// 3 页 × 7 造型；分组切法是实现自定，控制器裁决）。
+const PAL_UNLOCK = { pal1:3, pal2:4, pal3:5 };
+const DEX_PAGES = [[0,1,2],[3,4],[5,6]];
+const BASE_PAL_IDX = [0,1,2];
+function isUnlocked(id){ return (Store.meta.unlocks || []).includes(id); }
+// 当前可用的 PALETTES 下标池（升序）。startRound 取色与收集册都只认这个池。
+function unlockedPalIdx(){
+  const extra = Object.keys(PAL_UNLOCK).filter(id => isUnlocked(id)).map(id => PAL_UNLOCK[id]);
+  return BASE_PAL_IDX.concat(extra).sort((a, b) => a - b);
+}
 
 // 单词池：优先复习到期的词，其次新词，最后才是已熟练的
 function buildWordQueue(level, count){
@@ -2285,6 +2302,15 @@ const G = {
   dueCount: 0,
   dueData: null,
   dueAt: 0,
+  // 收集册（Task 9）：选关页浮层态，刻意不是新 G.state（RULING T9-3）。
+  // collRect = 入口按钮矩形（drawLevelSelect 写）；collPanel/collClose/collRects
+  // 由 drawCollection 每帧写、关闭即清；clearUnlock = 本轮通关新解锁的 id 列表。
+  collection: false,
+  collRect: null,
+  collPanel: null,
+  collClose: null,
+  collRects: [],
+  clearUnlock: null,
   // mini 结算页（Task 7）：cheer / clear / remedy 各自挂 quiz = { round, cur, answered, done,
   // timeout, hint, hintT, resolved }；判定集就是 quiz.round.words（≤3 词，RULING T7-7）；
   // 星星/贴纸记账留给 Task 8/9 直接包 miniCelebrate
@@ -2462,9 +2488,10 @@ function speakWord(word, twoTimes){
 // 每帧跑一次代价太高（Task 6 review 提出的修补）。失效条件：
 //   1) 显式刷新 force：relayout（进/出各状态、resize）与复习结束；
 //   2) 跨过 1 秒：due 是分钟粒度的墙钟时间，孩子挂在选关页也会"到点"。
-// 代码里还留了一条 Store.data 引用比较（成本为零），但它只是给"整表被换掉"的调用方兜底——
-// 生产路径上 Store.data 只在 Store.load() 里被整体赋值，而 load 只在启动时跑一次（Teacher 面板
-// 的重置只清 G.stats，读档之后全是原地改条目），所以这条判断在生产里不会触发、起不到失效作用。
+// 代码里还留了一条 Store.data 引用比较（成本为零）：整表被换掉时立刻失效缓存。
+// 生产路径上 Store.data 现在有两处整体赋值：Store.load()（启动一次）与 Store.resetAll()
+//（Task 8 的统一重置；Teacher 面板的 "Reset session" 仍只清 G.stats）。resetAll 的接线虽已
+// 显式 refreshDueCount(true)，这条比较仍是任何后续"换表"调用方的兜底防线——不是死代码，别删。
 // 也就是说 N 最长可能旧 1 秒，这是刻意的取舍（见上面每帧聚合的代价）。
 function refreshDueCount(force){
   const now = Date.now();
@@ -2489,6 +2516,7 @@ function startGame(){
   G.roundNo = 1;
   G.round = null;
   G.review = null;   // 战斗开始：复习分派必须彻底失效（answer() 按 G.review 分派）
+  G.collection = false;   // 收集册是选关页浮层（Task 9）：离开地图即收起（RULING T9-3）
   G.stars = 0;
   G.gold = false;
   G.combo = 0;
@@ -2556,11 +2584,14 @@ function startRound(){
   G.review = null;  // 教师面板切关等旁路也从这里过：任何战斗回合开始都终结复习会话
   G.options = [];
   G.beam = null;
-  // 同一关的 3 只是同一种造型，配色必须互不相同，否则三只看起来一样
+  // 同一关的 3 只是同一种造型，配色必须互不相同，否则三只看起来一样。
+  // 取色池 = 跨局解锁池（RULING T9-1b）：基础 0/1/2 恒可用来保证 3 只互异无需回填；
+  // freePals 穷尽时的兜底也只能在池内随机——旧写法 randi(0, PALETTES.length-1) 会漏出锁定配色。
   const usedPals = (G.levelPals || []).map(p => p.palIdx);
-  const freePals = PALETTES.map((_, i) => i).filter(i => !usedPals.includes(i));
-  const palIdx = freePals.length ? freePals[randi(0, freePals.length-1)] : randi(0, PALETTES.length-1);
-  const pal = PALETTES[palIdx];
+  const pool = unlockedPalIdx();
+  const freePals = pool.filter(i => !usedPals.includes(i));
+  const palIdx = freePals.length ? freePals[randi(0, freePals.length-1)] : pool[randi(0, pool.length-1)];
+  const pal = PALETTES[palIdx % PALETTES.length];
   G.monster = {
     words, idx: 0, hp: 3,
     pal, palIdx, phase: rand(0,TAU),
@@ -2968,6 +2999,7 @@ function restartGame(){
   G.roundNo = 1;
   G.round = null;
   G.review = null;   // 同 startGame：重开战斗前终结复习分派
+  G.collection = false;   // 同 startGame：收起收集册浮层（Task 9）
   G.stats = {};
   G.combo = 0;
   G.particles = [];
@@ -2998,6 +3030,9 @@ function exitToSelect(){
   G.selectRects = [];
   G.review = null;       // 回地图即离开复习会话，防止残留 G.review 劫持后续战斗作答
   G.reviewBackRect = null;
+  // 收集册（Task 9）：离开地图收起浮层并清命中矩形，防止残留矩形继续吞 select 态点击
+  G.collection = false;
+  G.collPanel = null; G.collClose = null; G.collRects = [];
   G.monster = null;
   G.question = null;
   G.options = [];
@@ -3058,6 +3093,11 @@ function startAdvance(){
 
 function showClear(){
   G.state = 'clear';
+  // 星星汇入跨局档（spec 4.5）：本关 G.stars 全部进 meta.stars（addStars 只增不减、内部落盘）。
+  // 本轮新解锁的 id 交给 drawClear 的星条图标行（G.clearUnlock）。刻意不做防刷（RULING T9-4）：
+  // 重打同一关再攒一次星是允许的；阶梯阈值按 Task 8 契约原样保留，不迁就 13 星容量改数值。
+  const res = Store.addStars(G.stars || 0);
+  G.clearUnlock = res.newlyUnlocked.slice();
   // 本关学过的词仍是 9 张回顾卡，但主动检索（spec 4.4）只考**刚打败那只**的 ≤3 个词：
   // RULING T7-7。G.lastWordsRef 由 startRound 写入，showClear 是第 3 只被击败后调的，
   // 此刻它正是那只怪兽的 3 个词；页面不自动跳转（只有 NEXT LEVEL / LEVELS 两个出口）。
@@ -4792,12 +4832,18 @@ function drawLevelSelect(){
 
   // 今日复习入口：N = 跨全部关卡的到期词总数（spec 验收：按钮 N 与到期总数一致）。
   // 走 refreshDueCount 的缓存，不再每帧为每个到期词建对象。
+  // Task 9：底部同一条带并排 COLLECTION 入口——复用 levelSelectLayout 的 rvBand 预留，
+  // 矮屏（~900×300）不会因为第二条按钮再挤掉关卡卡高度。
   const dueN = refreshDueCount(false);
-  const rvW = Math.min(W*0.72, 320*s);
   const rvH = Math.min(54*s, H*0.08);
-  const rvX = W/2 - rvW/2;
   const rvY = H - rvH - Math.max(12*s, H*0.02);
+  const btnGap = Math.min(14*s, W*0.035);
+  const pairW = Math.min(W*0.90, 470*s);
+  const rvW = (pairW - btnGap)/2;
+  const rvX = W/2 - pairW/2;
+  const colW = rvW, colX = rvX + rvW + btnGap;
   G.reviewRect = { x: rvX, y: rvY, w: rvW, h: rvH };
+  G.collRect = { x: colX, y: rvY, w: colW, h: rvH };
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -4821,7 +4867,7 @@ function drawLevelSelect(){
     const rvText = 'REVIEW · ' + dueN;
     ctx.font = `900 ${fitFontSize(rvText, rvW*0.84, rvH*0.42, 900)}px ${FONT}`;
     ctx.fillStyle = '#7a3d00';
-    ctx.fillText(rvText, W/2, rvY + rvH/2 + bob + 1*s);
+    ctx.fillText(rvText, rvX + rvW/2, rvY + rvH/2 + bob + 1*s);
   } else {
     // 无到期词：置灰 All caught up ✓，onPointer 侧同步禁点
     rr(rvX, rvY, rvW, rvH, rvH/2);
@@ -4830,11 +4876,205 @@ function drawLevelSelect(){
     ctx.lineWidth = 3*s;
     ctx.strokeStyle = 'rgba(150,180,205,0.4)';
     ctx.stroke();
-    ctx.font = `800 ${Math.min(18*s, rvH*0.4)}px ${FONT}`;
+    ctx.font = `800 ${fitFontSize('All caught up ✓', rvW*0.86, Math.min(18*s, rvH*0.4), 800)}px ${FONT}`;
     ctx.fillStyle = 'rgba(120,145,170,0.8)';
-    ctx.fillText('All caught up ✓', W/2, rvY + rvH/2 + 1*s);
+    ctx.fillText('All caught up ✓', rvX + rvW/2, rvY + rvH/2 + 1*s);
   }
   ctx.restore();
+
+  // 收集册入口（Task 9 / spec 4.5）：冷色胶囊 + 金色 ★，与 REVIEW 同带同高，主入口地位不变
+  ctx.save();
+  ctx.shadowColor = 'rgba(70,140,220,0.45)';
+  ctx.shadowBlur = 18*s;
+  ctx.shadowOffsetY = 6*s;
+  rr(colX, rvY, colW, rvH, rvH/2);
+  const cbg = ctx.createLinearGradient(0, rvY, 0, rvY + rvH);
+  cbg.addColorStop(0, '#cfe6ff');
+  cbg.addColorStop(1, '#8dbdf2');
+  ctx.fillStyle = cbg;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  rr(colX, rvY, colW, rvH, rvH/2);
+  ctx.lineWidth = 4*s;
+  ctx.strokeStyle = '#f4fbff';
+  ctx.stroke();
+  const colText = '★ COLLECTION';
+  ctx.font = `900 ${fitFontSize(colText, colW*0.86, rvH*0.40, 900)}px ${FONT}`;
+  ctx.fillStyle = '#173f68';
+  ctx.fillText(colText, colX + colW/2, rvY + rvH/2 + 1*s);
+  ctx.restore();
+
+  ctx.restore();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+}
+
+// 收集册灰剪影（Task 9）：同一套 monsterParts、整只走一条灰阶 ramp 烘焙。
+// 刻意不用 ctx.filter = 'grayscale()'——老 Safari/iPad webkit 不支持，剪影会直接变彩色泄底。
+function monsterSilhouette(type){
+  const grey = ramp4('#9db1c8');
+  const ramps = {};
+  for (const k of ['body','leg','dark','belly','spot','claw','horn','fang','eye','eye2','glow','pupil','mouth']) ramps[k] = grey;
+  return bakeSprite('sil:'+type, MON_W, MON_H, monsterParts(type, 0), ramps, { outline:'#6d8199' });
+}
+
+// 解锁物缩略图（结算页星条用）：pal → 色板圆，dex → 该页第一只造型。
+// ring 传颜色则套一圈金环（"刚拿到"的提示），不传按素材自身深色描边。
+function drawUnlockIcon(id, cx, cy, r, ring){
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (/^pal\d+$/.test(id)){
+    const p = PALETTES[PAL_UNLOCK[id] % PALETTES.length];
+    circle(0, 0, r, p ? p.body : '#8fa8bf');
+    ctx.beginPath();
+    ctx.lineWidth = Math.max(2, r*0.26);
+    ctx.strokeStyle = ring || (p ? p.dark : '#5f7288');
+    ctx.arc(0, 0, r, 0, TAU);
+    ctx.stroke();
+  } else {
+    const page = DEX_PAGES[Number(id.slice(3)) - 1] || [];
+    const type = LEVEL_MONSTERS[page.length ? page[0] % LEVEL_MONSTERS.length : 0];
+    const spr = monsterSprite(type, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(spr.canvas, -r*1.35, -r*0.95, r*2.7, r*1.9);
+    if (ring){
+      ctx.beginPath();
+      ctx.lineWidth = Math.max(2, r*0.24);
+      ctx.strokeStyle = ring;
+      ctx.arc(0, 0, r*1.42, 0, TAU);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+// 收集册（Task 9 / spec 4.5）：选关页浮层，6 格严格按 UNLOCK_STEPS 阶梯原序。
+// pal 格 = 该配色色板（未解锁：灰色剪影 + 角标 ★所需星）；dex 格 = 该页全部造型
+//（未解锁：同尺寸灰剪影）。文案只有 ★数字与 ✓，符合 3–6 岁低文字量。
+// 浮层态是 G.collection 而非新 G.state（RULING T9-3）：命中结算在 onPointer 最前。
+function drawCollection(){
+  const s = S;
+  ctx.save();
+  ctx.fillStyle = 'rgba(8,20,40,0.66)';
+  ctx.fillRect(0, 0, W, H);
+
+  const panelW = Math.min(W*0.92, 560*s);
+  const panelH = Math.min(H*0.86, 480*s);
+  const px = W/2 - panelW/2;
+  const py = H/2 - panelH/2;
+  G.collPanel = { x:px, y:py, w:panelW, h:panelH };
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.35)';
+  ctx.shadowBlur = 34*s;
+  ctx.shadowOffsetY = 12*s;
+  rr(px, py, panelW, panelH, 28*s);
+  const bg = ctx.createLinearGradient(0, py, 0, py + panelH);
+  bg.addColorStop(0, '#ffffff');
+  bg.addColorStop(1, '#eaf2fb');
+  ctx.fillStyle = bg;
+  ctx.fill();
+  ctx.restore();
+  rr(px, py, panelW, panelH, 28*s);
+  ctx.lineWidth = 5*s;
+  ctx.strokeStyle = 'rgba(150,190,225,0.85)';
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const headSize = fitFontSize('COLLECTION', panelW*0.62, Math.min(34*s, panelW*0.09), 900);
+  const headY = py + Math.min(34*s, panelH*0.09) + headSize*0.5;
+  ctx.font = `900 ${headSize}px ${FONT}`;
+  ctx.fillStyle = '#2a4a6b';
+  ctx.fillText('COLLECTION', W/2, headY);
+  // 累计星：meta.v1 的 sink 读数（loadMeta 已挡负数/脏形状，Task 9 起 total 直接进画面）
+  const starTxt = '★ ' + Store.meta.stars;
+  ctx.font = `900 ${fitFontSize(starTxt, panelW*0.34, Math.min(21*s, headSize*0.72), 900)}px ${FONT}`;
+  ctx.fillStyle = '#f0a500';
+  ctx.fillText(starTxt, W/2, headY + headSize*0.92);
+
+  // ✕ 关闭（右上角，儿童可点的尺寸）
+  const cs = Math.max(30*s, panelW*0.075);
+  const ccx = px + panelW - cs*0.62, ccy = py + cs*0.62;
+  circle(ccx, ccy, cs*0.5, 'rgba(214,230,246,0.95)');
+  ctx.save();
+  ctx.strokeStyle = '#3d6488';
+  ctx.lineWidth = Math.max(3, cs*0.11);
+  ctx.lineCap = 'round';
+  const xa = cs*0.19;
+  ctx.beginPath();
+  ctx.moveTo(ccx - xa, ccy - xa); ctx.lineTo(ccx + xa, ccy + xa);
+  ctx.moveTo(ccx + xa, ccy - xa); ctx.lineTo(ccx - xa, ccy + xa);
+  ctx.stroke();
+  ctx.restore();
+  G.collClose = { x: ccx - cs*0.66, y: ccy - cs*0.66, w: cs*1.32, h: cs*1.32 };
+
+  // 6 格网格：横屏 3×2，竖屏 2×3
+  const cols = LANDSCAPE ? 3 : 2;
+  const rows = Math.ceil(UNLOCK_STEPS.length / cols);
+  const gap = Math.min(12*s, panelW*0.025);
+  const pad = Math.min(22*s, panelW*0.045);
+  const gridTop = headY + headSize*0.92 + Math.min(26*s, panelH*0.06);
+  const gw = (panelW - pad*2 - gap*(cols-1)) / cols;
+  const gh = Math.min(gw*0.82, (py + panelH - pad - gridTop - gap*(rows-1)) / rows);
+  G.collRects = [];
+  for (let i = 0; i < UNLOCK_STEPS.length; i++){
+    const need = UNLOCK_STEPS[i][0], id = UNLOCK_STEPS[i][1];
+    const cx0 = px + pad + (i % cols)*(gw + gap);
+    const cy0 = gridTop + Math.floor(i / cols)*(gh + gap);
+    G.collRects.push({ x:cx0, y:cy0, w:gw, h:gh, id, need });
+    const open = isUnlocked(id);
+    rr(cx0, cy0, gw, gh, 16*s);
+    ctx.fillStyle = open ? 'rgba(255,246,201,0.92)' : 'rgba(150,180,205,0.14)';
+    ctx.fill();
+    ctx.lineWidth = 3*s;
+    ctx.strokeStyle = open ? '#ffbf3a' : 'rgba(150,190,225,0.5)';
+    ctx.stroke();
+    const mcx = cx0 + gw/2, mcy = cy0 + gh*0.44;
+    if (/^pal\d+$/.test(id)){
+      const p = PALETTES[PAL_UNLOCK[id] % PALETTES.length];
+      const r = Math.min(gw, gh) * 0.30;
+      ctx.save();
+      if (!open) ctx.globalAlpha = 0.45;
+      circle(mcx, mcy, r, open ? p.body : '#8aa0b8');
+      ctx.beginPath();
+      ctx.lineWidth = Math.max(3, r*0.22);
+      ctx.strokeStyle = open ? p.dark : '#6f8199';
+      ctx.arc(mcx, mcy, r, 0, TAU);
+      ctx.stroke();
+      if (open){
+        circle(mcx - r*0.32, mcy - r*0.38, r*0.26, p.light);   // 高光点：色板一眼可辨
+        circle(mcx + r*0.34, mcy + r*0.20, r*0.18, p.belly);
+      }
+      ctx.restore();
+    } else {
+      const page = DEX_PAGES[Number(id.slice(3)) - 1] || [];
+      const n = Math.max(1, page.length);
+      const sw = Math.min((gw - 12*s)/n, gh*0.52*(MON_W/MON_H), 64*s);
+      const sh = sw * (MON_H/MON_W);
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      if (!open) ctx.globalAlpha = 0.45;
+      for (let k = 0; k < page.length; k++){
+        const type = LEVEL_MONSTERS[page[k] % LEVEL_MONSTERS.length];
+        const spr = open ? monsterSprite(type, 0, 0) : monsterSilhouette(type);
+        ctx.drawImage(spr.canvas, mcx - (sw*n)/2 + k*sw, mcy - sh/2, sw, sh);
+      }
+      ctx.restore();
+    }
+    // 角标（低文字量）：未解锁 ★所需星 / 已解锁 ✓
+    ctx.font = `900 ${Math.max(11, Math.min(14*s, gh*0.17))}px ${FONT}`;
+    if (open){
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#2f9c55';
+      ctx.fillText('✓', cx0 + gw/2, cy0 + gh*0.86);
+    } else {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#c47f2a';
+      ctx.fillText('★' + need, cx0 + 8*s, cy0 + gh*0.86);
+    }
+  }
 
   ctx.restore();
   ctx.textAlign = 'left';
@@ -5155,7 +5395,27 @@ function drawClear(){
 
   ctx.font = `900 ${26*s}px ${FONT}`;
   ctx.fillStyle = '#ffd85c';
-  ctx.fillText('★ × ' + G.stars + ' / ' + (MONSTERS_PER_LEVEL*3), W/2, headY + headSize + mh + 62*s);
+  const starTxt = '★ × ' + G.stars + ' / ' + (MONSTERS_PER_LEVEL*3);
+  const starY = headY + headSize + mh + 62*s;
+  const unl = G.clearUnlock || [];
+  if (unl.length){
+    // 本轮新解锁：金圈图标排在星条同一行的右侧（配色块 / 图鉴小怪），零新增文案、
+    // 也不开新纵向条带——矮屏（~900×300）不会和下方 mini 提示行打架。
+    const ir = Math.min(11*s, W*0.02);
+    const tw = ctx.measureText(starTxt).width;
+    let ix = W/2 - (tw + 16*s + unl.length*(ir*2 + 7*s))/2;
+    ctx.textAlign = 'left';
+    ctx.fillText(starTxt, ix, starY);
+    ix += tw + 16*s;
+    const pulse = 1 + Math.sin(G.t*4.2)*0.12;
+    for (const id of unl){
+      drawUnlockIcon(id, ix + ir, starY, ir*pulse, '#ffd85c');
+      ix += ir*2 + 7*s;
+    }
+    ctx.textAlign = 'center';
+  } else {
+    ctx.fillText(starTxt, W/2, starY);
+  }
 
   // 本关学过的词：3 列网格，mini 主动检索（点对绿框 / 提示金边 / 兜底淡蓝，答过可再点重听）
   const words = v.words || [];
@@ -5947,6 +6207,8 @@ function render(){
 
   if (G.state === 'title') drawTitle();
   if (G.state === 'select') drawLevelSelect();
+  // 收集册浮层（Task 9）：盖在选关页之上、chrome 之下（齿轮仍可见）
+  if (G.state === 'select' && G.collection) drawCollection();
   if (G.state === 'cheer') drawCheer();
   if (G.state === 'advance') drawAdvance();
   if (G.state === 'clear') drawClear();
@@ -6009,6 +6271,17 @@ function onPointer(x, y){
 
   const inRect = (r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 
+  // 收集册浮层优先结算（RULING T9-3）：必须先于齿轮长按 / 复习 / 关卡卡的命中——
+  // 浮层开着时：✕ 或面板外 → 关闭；面板内（含格子）→ 只吞不穿，底层控件绝不触发。
+  // 矩形缺失（浮层还没被画过）按"面板外"处理直接收起，不留吞点击的死区。
+  if (G.state === 'select' && G.collection){
+    if (!inRect(G.collPanel) || inRect(G.collClose)){
+      G.collection = false;
+      G.collPanel = null; G.collClose = null; G.collRects = [];
+    }
+    return;
+  }
+
   if (inRect(L.gear)){
     G.gearHold = { t: 0, need: 1.2 };
     return;
@@ -6031,6 +6304,8 @@ function onPointer(x, y){
   }
 
   if (G.state === 'select'){
+    // 收集册入口（Task 9）：底部条带右侧的 COLLECTION 胶囊
+    if (G.collRect && inRect(G.collRect)){ G.collection = true; return; }
     // 今日复习入口（无到期词置灰不可点，spec：按钮 N 与到期总数一致）——读缓存，不再每次点击重新聚合
     if (G.reviewRect && inRect(G.reviewRect) && refreshDueCount(false) > 0){
       startReview();
