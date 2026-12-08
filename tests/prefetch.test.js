@@ -232,12 +232,12 @@ module.exports = {
       assert.strictEqual(nOf(h.audioLog, 'fig'), 1, '成功之后仍回到 warmed 去重');
     }],
 
-    // P12 M-2b：mini 预热循环里 miniInQuiz(qz, w) 比调用方自己的 w && w.w 守卫更早解引用。
-    // 生产不可达（missedThisRun / miniQuizWords 只吐真对象），钉的是"别在 startMini 内抛"
-    // 这个边界：startMini 由 showClear / startCheer / beginRemedy 内联调用，抛出来就是整页死。
-    ['P12 判定守卫先过空值：词表含空位时 startMini 不抛且仍预热有效词', () => {
+    // P12 M-2b：mini 预热循环两侧的空值守卫都要真被打到。空位排在首位，some() 在命中 apple
+    // 之前先解引用 round.words 里的洞 —— miniInQuiz 谓词没有 x && 就是当场抛出（startMini 由
+    // showClear/startCheer/beginRemedy 内联调用，抛出来就是整页死；生产不可达，钉的是边界契约）。
+    ['P12 判定守卫两侧都过空值：词表含空位时 startMini 不抛且仍预热有效词', () => {
       const h = harness.load(); const X = h.X; reset(h);
-      const qz = X.startMini([{ w:'apple', es:['🍎'] }, null]);
+      const qz = X.startMini([null, { w:'apple', es:['🍎'] }]);
       assert.ok(qz && qz.round, 'startMini 应照常返回可用的 mini 会话');
       assert.strictEqual(nOf(h.audioLog, 'apple'), 1, '判定集内的有效词仍应被预热');
       assert.strictEqual(h.audioLog.length, 1, '空位不该发出任何请求：' + JSON.stringify(h.audioLog));

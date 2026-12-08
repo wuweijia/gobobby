@@ -279,7 +279,12 @@ module.exports = {
       X.showClear();
       assert.strictEqual(X.G.clear.words.length, 10, 'slice(0, 9) → slice(0, 10)：12 词截到 10');
       X.render();
-      assert.ok(X.G.clearRects.words.length >= 0);
+      // 原 `>= 0` 恒真（F8）：首帧 v.t=0 全部卡被 stagger 门挡住，命中矩形必须还没预写；
+      // 推满出场动画后 10 张卡逐张写出矩形。两条都比 :280 的数据侧断言多钉一层渲染通道。
+      assert.strictEqual(X.G.clearRects.words.length, 0, '首帧出场动画未启动，不得预写命中矩形');
+      for (let i = 0; i < 80; i++) X.update(0.05, 0.05);   // 4s：10 张卡的 stagger 全部走完
+      X.render();
+      assert.strictEqual(X.G.clearRects.words.length, 10, '截到 10 的回顾卡必须逐张写出命中矩形');
     }],
 
     // ===== 判定 vs 惰性（RULING T11-5）=====

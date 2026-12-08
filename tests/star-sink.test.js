@@ -432,5 +432,35 @@ module.exports = {
       assert.ok(den.some(t => t.indexOf('/ 12') > 0), '分母必须是可达成的 12，实得 ' + JSON.stringify(den));
       assert.ok(!den.some(t => /\/ 9$/.test(t)), '不得再出现旧的硬编码 9 分母');
     }],
+    // 终审 F7：12 曾四处手抄、退役的 9 星分母还活在脏值兜底里。常量收口后钉三件事：
+    // 值就是 12（不是 spec 4.6 的 13）、每个 maxStars 入口读它、结算页兜底不得回退到 9。
+    ['MAX_LEVEL_STARS 唯一真源：满关恰好 12 绝非 13，结算页脏值兜底不再回 9', () => {
+      const { X, textLog } = harness.load();
+      assert.strictEqual(X.MAX_LEVEL_STARS, 12, 'RULING T10-3：3+4+5 = 12；spec 4.6 的 13 已被裁定推翻');
+      X.Store.meta = EMPTY(); X.G.soundOn = false;
+      X.startGame();
+      assert.strictEqual(X.G.maxStars, X.MAX_LEVEL_STARS, 'startGame 的星条上限必须来自常量');
+      X.restartGame();
+      assert.strictEqual(X.G.maxStars, X.MAX_LEVEL_STARS, 'restartGame 同样不得手抄字面量');
+      // 整关打满走真实 award 通路（与 boss 全通关用例同口径）：3+4+5 = 12
+      X.G.stars = 0; X.G.wrongTries = 0;
+      X.G.round = { mode:'battle', combo:3, maxCombo:3 };
+      assert.strictEqual(X.awardMonsterStars(), 3, '第 1 只封顶 3');
+      X.G.round = { mode:'battle', combo:5, maxCombo:5 };
+      assert.strictEqual(X.awardMonsterStars(), 4, '第 2 只封顶 4');
+      X.G.monster = { boss:true };
+      X.G.round = { mode:'battle', combo:5, maxCombo:5 };
+      assert.strictEqual(X.awardMonsterStars(), 5, 'Boss 封顶 5');
+      assert.strictEqual(X.G.stars, X.MAX_LEVEL_STARS, '满关恰好 12 星，13 不可达');
+      // 兜底通路：maxStars 被脏成 0 时结算页分母仍读常量（旧写法 MONSTERS_PER_LEVEL*3 会画 9）
+      X.G.clearUnlock = [];
+      X.showClear();
+      X.G.maxStars = 0;
+      const t0 = textLog.length;
+      X.render();
+      const den = textLog.slice(t0).filter(t => /★ × \d+ \/ \d+/.test(t));
+      assert.ok(den.some(t => /\/ 12$/.test(t)), '脏值兜底必须落在 MAX_LEVEL_STARS，实得 ' + JSON.stringify(den));
+      assert.ok(!den.some(t => /\/ 9$/.test(t)), '已退役的 9 星分母不得借兜底复活');
+    }],
   ],
 };

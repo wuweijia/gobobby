@@ -117,5 +117,22 @@ module.exports = {
       for (let i = 0; i < 60 && X.G.hp === X.G.maxHp; i++) X.update(0.05, 0.05);
       assert.strictEqual(X.G.hp, X.G.maxHp - 1, '反击命中应扣 1 HP');
     }],
+    ['战斗中 exitToSelect 清掉跨回合残留：round/combo/comboFx/stars 全部归中性', () => {
+      const { X } = harness.load();
+      X.Store.data = {};
+      X.G.hp = X.G.maxHp;
+      X.startGame();
+      // 手铺若干词答对后的中场态（与真实中途等价：这四个字段就是那几步写上去的）
+      X.G.round = { mode:'battle', idx:1, maxCombo:3 };
+      X.G.combo = 3;
+      X.G.comboFx = 2;
+      X.G.stars = 7;
+      X.exitToSelect();
+      assert.strictEqual(X.G.round, null, '内核实例不得留到地图上');
+      assert.strictEqual(X.G.combo, 0, '连击计数归零');
+      assert.strictEqual(X.G.comboFx, 0, '连击金色特效计数归零');
+      assert.strictEqual(X.G.stars, 0, '本关星星不得泄漏给下一个模式入口');
+      assert.strictEqual(X.G.state, 'select');
+    }],
   ],
 };

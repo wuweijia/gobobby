@@ -1005,6 +1005,9 @@ const LEVELS = [
 
 // 每关固定 3 只怪兽：打完出 LEVEL CLEAR，给孩子一个明确的通关终点
 const MONSTERS_PER_LEVEL = 3;
+// 一关星条上限唯一真源（RULING T10-3）：每只封顶 3/4/5 → 3+4+5 = 12。spec 4.6 的 13 不成立
+// （第 1 只连击种子为 0 且仅 3 词，永远吃不到连击星）；旧 9 星分母已裁，任何兜底都不得回到 9。
+const MAX_LEVEL_STARS = 12;
 const APP_VERSION = 'v1.3';
 
 // ===== 学习进度（间隔复习） =====
@@ -2366,7 +2369,7 @@ const G = {
   // 第 2 只携带 3 再连对 2 题到 5 连击 → 3+1=4；第 3 只是 Task 11 的 Boss → 3+1连击+1Boss=5。
   // spec 的 4+4+5=13 默认第 1 只也能吃连击星，携带设计下不成立：3–6 岁的奖励表里摆一个
   // 打不满的分母等于"永远失败"，所以按裁定修数字而不是修机制。旧的 9 硬编码已统一读这里。
-  maxStars: 12,
+  maxStars: MAX_LEVEL_STARS,
   // 星条几何（drawHud 每帧写）：vm 测试里 Proxy ctx 看不见 fillText/画圆，只能从这里验布局
   starLayout: null,
   // 5 连击结算的全屏金色特效（spec 4.6）触发次数：awardMonsterStars 里 comboBonus===1 才 +1。
@@ -2695,7 +2698,7 @@ function startGame(){
   // T9-M3：浮层命中矩形与 collection 态一起清，和 exitToSelect 对齐（否则残留格子继续吞点击）
   G.collPanel = null; G.collClose = null; G.collRects = [];
   G.stars = 0;
-  G.maxStars = 12;   // RULING T10-3：每只封顶 3/4/5 → 3+4+5=12（第 1 只种子 0 吃不到连击星，详见 G 字面量注释）
+  G.maxStars = MAX_LEVEL_STARS;   // RULING T10-3：每只封顶 3/4/5 → 3+4+5=12（第 1 只种子 0 吃不到连击星，详见 MAX_LEVEL_STARS 注释）
   G.gold = false;
   G.comboFx = 0;     // 连击结算金色特效计数随新一局归零（观测钩子，同 starLayout 姿势）
   G.combo = 0;       // 新一局连击从 0 起步（跨只携带的种子也在这里归零）
@@ -2987,7 +2990,6 @@ function impact(){
     beginDefeat();
   } else {
     if (G.soundOn && G.question) speakWord(G.question.word, false);
-    m.idx++;
     G.state = 'recover';
     G.recoverT = 0.66;
   }
@@ -2997,7 +2999,8 @@ function beginDefeat(){
   G.state = 'defeat';
   G.deathT = 0;
   G.popped = false;
-  G.monster.idx = 3;
+  // 原先这里有 G.monster.idx = 3：全文件无读者（死亡演出只读 G.state/deathT，
+  // 进度唯一真源是内核 round.idx），死写入已删。
   G.combo = 0;
 }
 
@@ -3051,17 +3054,18 @@ function startMini(words){
   // 每答完一词，miniNext 立刻要读下一个词，而那份文件此刻还没被浏览器读过。通关页显示 10 张回顾卡，
   // 但集外的卡点了只重听、永不判题（RULING T7-7/T11-5），所以用唯一真源 miniInQuiz 过一遍，
   // 不给点不到的卡发请求。startMini 是 cheer/clear/remedy 三个宿主共用的构造点，且此刻词表已知。
-  // M-2b：先过 w 再进 miniInQuiz —— 后者的 x.w === wordObj.w 会先解引用 wordObj.w，空位就是当场
-  // 抛出（startMini 由 showClear/startCheer/beginRemedy 内联调用）。当前不可达：missedThisRun 与
-  // miniQuizWords 只会吐真对象，所以这是把守卫顺序写对，不是修一个已证的崩溃。
+  // M-2b：先过 w 再进 miniInQuiz；谓词内部对 x 同样过空 —— some() 会先撞上词表里的空位，
+  // 少一边守卫都是当场抛出（startMini 由 showClear/startCheer/beginRemedy 内联调用）。当前不可达：
+  // missedThisRun 与 miniQuizWords 只会吐真对象，所以这是把两侧守卫都写对，不是修一个已证的崩溃。
   list.forEach(w => { if (w && miniInQuiz(qz, w)) Pron.prefetch(w.w); });
   return qz;
 }
 
 // 这个词在不在判定集里？唯一真源是内核的 round.words —— 显示列表可以多，考的就是这几个。
 // 点击路径与判题路径都从这里取，避免两份名单手工同步后漂移。
+// 谓词与参数两侧都过空：round.words 按引用持有调用方的词表，空位要先跳过再比 w（startMini 内抛=整页死）。
 function miniInQuiz(qz, wordObj){
-  return !!(qz && qz.round && qz.round.words.some(x => x.w === wordObj.w));
+  return !!(qz && qz.round && qz.round.words.some(x => x && x.w === wordObj.w));
 }
 
 // 取判定集：最多 MINI_QUIZ_MAX 个词（返回新数组，不动原列表、更不动词的 es 数组）
@@ -3213,7 +3217,7 @@ function restartGame(){
   G.overT = 0;
   G.overPhase = 0;
   G.stars = 0;
-  G.maxStars = 12;   // 同 startGame：星条上限 12（3+4+5，RULING T10-3）
+  G.maxStars = MAX_LEVEL_STARS;   // 同 startGame：星条上限取自唯一真源常量（RULING T10-3）
   G.gold = false;
   G.comboFx = 0;     // 同 startGame：连击结算金色特效计数归零
   G.roundNo = 1;
@@ -3255,6 +3259,10 @@ function exitToSelect(){
   G.collection = false;
   G.collPanel = null; G.collClose = null; G.collRects = [];
   G.monster = null;
+  // 终审：跨局的战斗呈现态一并清掉。重进战斗全靠 startGame/startRound 归零才不可观测，
+  // 但兄弟字段都是刻意 scrub 过的，星星/连击残留不该留给下一个模式的入口。
+  G.round = null;
+  G.combo = 0; G.comboFx = 0; G.stars = 0;
   G.question = null;
   G.options = [];
   G.counter = null;
@@ -5669,8 +5677,8 @@ function drawClear(){
   ctx.font = `900 ${26*s}px ${FONT}`;
   ctx.fillStyle = '#ffd85c';
   // 分母走 G.maxStars（RULING T10-3：可达成的 12）：MONSTERS_PER_LEVEL*3=9 是连击加成之前的历史值，
-  // 只留在脏值兜底与注释里作历史，画面上不得再出现（否则连击多出来的星在结算页看不见）。
-  const starTxt = '★ × ' + G.stars + ' / ' + (G.maxStars || MONSTERS_PER_LEVEL*3);
+  // 早已从兜底里退役——脏值兜底同样落 MAX_LEVEL_STARS，画面上永不再出现 9 分母。
+  const starTxt = '★ × ' + G.stars + ' / ' + (G.maxStars || MAX_LEVEL_STARS);
   const starY = headY + headSize + mh + 62*s;
   const unl = G.clearUnlock || [];
   if (unl.length){
