@@ -2269,6 +2269,24 @@ const Pron = (() => {
       wd = setTimeout(() => finish(false), 5000);   // 被拦截/无响应兜底：结算但不降级
     });
   }
+  // Task 13 预取：把"接下来要问的词"提前交给浏览器 warm —— 只 new Audio + preload，从不 play。
+  // 刻意不碰 miss：miss 是"这个文件确实不可用"的永久降级表，只有 file() 里解码/格式失败
+  // （MediaError code 3/4）才有资格写它。推测性预加载一旦写 miss，一次良性中断就会把好词
+  // 永久降级成浏览器 TTS —— 正是当初整批重生成 el2 要修的 bug。所以这里不挂任何回调、
+  // 不记失败、不打日志，纯 fire-and-forget；URL 复用 BASE/QS/slug 同一套真源（T13-1），
+  // 免得第二份协议判断和 file() 静默失配（file:// 下带查询串会打断本地文件查找）。
+  // warmed 只存 slug 字符串（出题渲染会反复跑，同一文件只发一次请求），绝不留存 Audio 对象。
+  const warmed = new Set();
+  function prefetch(text){
+    try {
+      if (!text) return;
+      const k = slug(text);
+      if (!k || warmed.has(k)) return;
+      warmed.add(k);
+      const a = new Audio(BASE + k + '.mp3' + QS);
+      a.preload = 'auto';
+    } catch(e){}
+  }
   function say(text, lang, opt){
     opt = opt || {};
     if (!text) return;
@@ -2317,7 +2335,7 @@ const Pron = (() => {
       next();
     }));
   }
-  return { say, echo, seq, stop, slug, isBusy };
+  return { say, echo, seq, stop, slug, isBusy, prefetch };
 })();
 
 const G = {
@@ -2609,6 +2627,16 @@ function speakWord(word, twoTimes){
   }
 }
 
+// Task 13：出题时把内核队列里**接下来**的两个词交给 Pron 预热（T13-2：正在问的那个已经在读了，
+// 预热它等于白发一次请求）。此刻（题面刚建好）是表现层最早确定"下一题问哪个词"的位置：
+// round.words 在建轮时就是整只/整组的词表，round.idx 由 roundResult 在答对时 ++，问的正是新 idx。
+// 刻意不塞进 roundQuestion/roundResult —— 那是 battle/review/mini 共用且已被测试钉住的纯内核，
+// 必须保持零音频 I/O；这里只读 words/idx，不写任何内核状态。
+function prefetchUpcoming(round){
+  if (!round || !round.words) return;
+  round.words.slice(round.idx + 1, round.idx + 3).forEach(w => Pron.prefetch(w && w.w));
+}
+
 // 选关页复习按钮 N 的缓存：Store.dueWords(999) 会给每个到期词新建一个对象再排序，
 // 每帧跑一次代价太高（Task 6 review 提出的修补）。失效条件：
 //   1) 显式刷新 force：relayout（进/出各状态、resize）与复习结束；
@@ -2811,6 +2839,7 @@ function ask(){
   const level = G.level || LEVELS[0];
   const levelPool = level.groups.flatMap(g => BANK[g] || []).filter(wordUsable);
   const q = roundQuestion(G.round, levelPool);
+  prefetchUpcoming(G.round);   // Task 13：题面已建、游标已定 → 预热下一/下下一词，点下一题不空等
   G.question = { word: q.word, opts: q.opts };
   G.options = q.opts.map((o, i) => ({
     data: o,
@@ -2994,8 +3023,14 @@ const CLEAR_INERT_ALPHA = 0.42;
 // 装上 mini 轮：词表按引用交给内核，只读不改（dueWords 的对象与 BANK 共享 es 数组）
 function startMini(words){
   const list = words || [];
-  return { round: makeRound({ words: list, mode:'mini' }), cur: list[0] || null,
+  const qz = { round: makeRound({ words: list, mode:'mini' }), cur: list[0] || null,
            answered: 0, done: !list.length, timeout: 0, hint: null, hintT: 0, resolved: {} };
+  // Task 13：判定集（≤MINI_QUIZ_MAX）就是"孩子会被要求去点的那些卡"，整份都在这里预热：
+  // 每答完一词，miniNext 立刻要读下一个词，而那份文件此刻还没被浏览器读过。通关页显示 10 张回顾卡，
+  // 但集外的卡点了只重听、永不判题（RULING T7-7/T11-5），所以用唯一真源 miniInQuiz 过一遍，
+  // 不给点不到的卡发请求。startMini 是 cheer/clear/remedy 三个宿主共用的构造点，且此刻词表已知。
+  list.forEach(w => { if (miniInQuiz(qz, w)) Pron.prefetch(w && w.w); });
+  return qz;
 }
 
 // 这个词在不在判定集里？唯一真源是内核的 round.words —— 显示列表可以多，考的就是这几个。
@@ -3311,6 +3346,7 @@ function startReviewGroup(){
 // 出一题：不动 G.round（进度/combo 归内核），只换题面、重建选项卡并读词
 function reviewAsk(){
   const q = roundQuestion(G.round, ALL_WORDS.filter(wordUsable));
+  prefetchUpcoming(G.round);   // Task 13：复习是本任务的主战场——3 词一组，答对后首点最常空等下载
   G.question = { word: q.word, opts: q.opts };
   G.options = q.opts.map((o, i) => ({ data:o, correct:o.w === q.word.w, rect:L.options[i], state:'idle', st:0, shake:0, press:0 }));
   G.state = 'play'; G.cooldown = 0.25; G.qWrong = 0; G.hintGlow = 0;
