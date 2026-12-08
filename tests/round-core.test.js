@@ -199,13 +199,56 @@ module.exports = {
     ['startGame / restartGame 把携带连击与 maxStars 归位', () => {
       const { X } = harness.load(); X.Store.data = {};
       X.startGame(); X.ask();
-      assert.strictEqual(X.G.maxStars, 13, '一关最多 3+3+4=13 星，星条不再硬编码 9');
+      assert.strictEqual(X.G.maxStars, 12, 'RULING T10-3：一关最多 3+4+5=12 星（第 1 只够不到连击星），星条不再硬编码 9');
       X.roundResult(X.G.round, { word: X.G.round.words[0] }, true);
       X.restartGame(); X.ask();
       assert.strictEqual(X.G.round.combo, 0, '重开一局必须从 0 连击起步');
       assert.strictEqual(X.G.round.maxCombo, 0);
       assert.strictEqual(X.G.combo, 0);
-      assert.strictEqual(X.G.maxStars, 13, 'restartGame 后星条上限仍是 13');
+      assert.strictEqual(X.G.maxStars, 12, 'restartGame 后星条上限仍是 12');
+    }],
+
+    // ===== RULING T10 修复轮 Minor-1：spec 4.6 的 "combo≥5 → 本只结算全屏金色特效" =====
+    // 零新美术：复用 spawnConfetti / burst(GOLD.glow) / flashFrame+flashAlpha / shakeMag 既有原语，
+    // 衰减走 update 既有通路。G.comboFx 是测试观测钩子（与 G.starLayout 同姿势），
+    // 与"每局一次"的 G.gold 解锁事件刻意解耦：同一帧结算可以两者都亮，互不吞并。
+    ['combo>=5 结算触发全屏金色特效；combo<5 一律不触发', () => {
+      const { X } = harness.load(); X.Store.data = {};
+      X.G.comboFx = 3;   // 故意弄脏计数：startGame 必须真的把它归零，而不只是字面量的初始 0
+      X.startGame();
+      X.G.flashFrame = 0; X.G.flashAlpha = 0; X.G.shakeMag = 0;
+      const confetti = () => X.G.particles.filter(p => p.kind === 'confetti').length;
+      assert.strictEqual(X.G.comboFx, 0, '新局 comboFx 必须归零');
+      // maxCombo=4：不给奖励星，也不许放任何结算特效
+      X.G.stars = 0; X.G.wrongTries = 0; X.G.round = { mode:'battle', maxCombo: 4 };
+      const c0 = confetti();
+      X.awardMonsterStars();
+      assert.strictEqual(confetti(), c0, 'maxCombo<5 不得撒彩纸');
+      assert.strictEqual(X.G.comboFx, 0, 'maxCombo<5 计数不动');
+      assert.strictEqual(X.G.flashFrame, 0, 'maxCombo<5 不白闪');
+      assert.strictEqual(X.G.shakeMag, 0, 'maxCombo<5 不震屏');
+      // maxCombo=5：特效整组落地（全屏彩纸 + 金色冲击环 + 白闪 + 震屏 + 计数）
+      X.G.stars = 0; X.G.wrongTries = 0; X.G.round = { mode:'battle', maxCombo: 5 };
+      const c1 = confetti();
+      X.awardMonsterStars();
+      assert.ok(confetti() >= c1 + 1, 'combo≥5 结算必须撒全屏彩纸雨（spawnConfetti）');
+      assert.ok(X.G.particles.some(p => p.kind === 'ring' && p.color === '#ffb62e'),
+        '要出现金色冲击环（burst 的 GOLD.glow，零新美术）');
+      assert.strictEqual(X.G.comboFx, 1, '5 连击结算让 FX 计数 +1');
+      assert.ok(X.G.flashFrame > 0 && X.G.flashAlpha > 0, '全屏白闪必须点亮');
+      assert.ok(X.G.shakeMag > 0, '震屏必须点亮');
+    }],
+    ['combo>=5 金色特效与每局一次的 G.gold 解锁互不干扰', () => {
+      const { X } = harness.load(); X.Store.data = {};
+      X.startGame();
+      X.G.stars = 3; X.G.wrongTries = 0; X.G.round = { mode:'battle', maxCombo: 6 };
+      const n = X.awardMonsterStars();   // 3+1=4 → 累计 7 ≥ 5：两个事件同一帧都要成立
+      assert.strictEqual(n, 4);
+      assert.strictEqual(X.G.comboFx, 1, '连击特效计数 +1');
+      assert.strictEqual(X.G.gold, true, 'G.gold 每局一次解锁语义原样保留');
+      assert.ok(X.G.banner, '金色横幅仍由 G.gold 块发出（连击特效不得吞掉或改写它）');
+      X.restartGame();
+      assert.strictEqual(X.G.comboFx, 0, 'comboFx 随 restartGame 归零');
     }],
   ],
 };

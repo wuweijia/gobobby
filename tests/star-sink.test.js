@@ -258,14 +258,16 @@ module.exports = {
       }
     }],
 
-    // ===== Task 10：13 格星条（RULING T10-2）=====
+    // ===== Task 10：动态格数星条（RULING T10-2；上限按 RULING T10-3 修正为可达成的 12）=====
     // 星条几何必须是纯函数：Proxy ctx 里 fillText/画圆都不可观测，只能验数学与读数文案。
+    // 下面几条 starStripLayout 用例里的 13 只是"任意格数"的通用参数（函数与上限解耦），
+    // 游戏实际分母是 G.maxStars=12，由五档视口实测与通关页用例钉住。
     ['starStripLayout：13 格星条永不自交（2*starR <= spacing）', () => {
       const { X } = harness.load();
       assert.strictEqual(typeof X.starStripLayout, 'function', '星条几何必须是导出的纯函数');
       for (const barW of [900, 640, 460, 300, 211, 210, 120, 0]){
         for (const s of [0.7, 0.85, 1, 1.3]){
-          const lay = X.starStripLayout(s, 0, barW, 13, 7);
+          const lay = X.starStripLayout(s, 0, barW, 13, 7, 3);
           assert.ok(['pips','text'].includes(lay.mode), 'mode 只能是 pips/text：' + JSON.stringify(plain(lay)));
           assert.ok(Number.isFinite(lay.spacing) && Number.isFinite(lay.starR), '几何必须有限：' + barW + '/' + s);
           if (lay.mode === 'pips'){
@@ -278,7 +280,7 @@ module.exports = {
     }],
     ['starStripLayout：步长跌破可辨识下限时退化为 ★ n/max 数字读数', () => {
       const { X } = harness.load();
-      const wide = X.starStripLayout(1, 0, 600, 13, 5);
+      const wide = X.starStripLayout(1, 0, 600, 13, 5, 3);
       assert.strictEqual(wide.mode, 'pips');
       assert.strictEqual(wide.maxStars, 13);
       assert.strictEqual(wide.count, 5);
@@ -287,53 +289,123 @@ module.exports = {
       assert.ok(Math.abs(wide.spacing - wide.areaW/13) < 1e-9, '步长按 13 格分，而不是硬编码 9');
       assert.ok(Math.abs(wide.starR - Math.min(13, wide.spacing*0.42)) < 1e-9, '半径随步长收缩');
       // 恰好落在下限上 → pips；差一点 → text
-      const edge = X.starStripLayout(1, 0, 210 + 13*12, 13, 3);
+      const edge = X.starStripLayout(1, 0, 210 + 13*12, 13, 3, 3);
       assert.strictEqual(edge.mode, 'pips');
-      assert.strictEqual(X.starStripLayout(1, 0, 210 + 13*12 - 1, 13, 3).mode, 'text');
+      assert.strictEqual(X.starStripLayout(1, 0, 210 + 13*12 - 1, 13, 3, 3).mode, 'text');
       // 负/零可用宽度（极窄分屏）绝不能给出负步长的星格
-      assert.strictEqual(X.starStripLayout(0.7, 0, 120, 13, 3).mode, 'text');
-      assert.strictEqual(X.starStripLayout(0.7, 0, 0, 13, 3).mode, 'text');
+      assert.strictEqual(X.starStripLayout(0.7, 0, 120, 13, 3, 3).mode, 'text');
+      assert.strictEqual(X.starStripLayout(0.7, 0, 0, 13, 3, 3).mode, 'text');
     }],
     ['starStripLayout：count 夹在 [0, maxStars]，溢出走 +N 而不是第 14 个格', () => {
       const { X } = harness.load();
-      const over = X.starStripLayout(1, 0, 600, 13, 15);
+      const over = X.starStripLayout(1, 0, 600, 13, 15, 3);
       assert.strictEqual(over.count, 13, '星格最多画 13 个');
       assert.strictEqual(over.overflow, 2, '多出来的 2 星走 +N 标签');
-      assert.strictEqual(X.starStripLayout(1, 0, 600, 13, -3).count, 0, '脏负数不会画出反向格');
-      assert.strictEqual(X.starStripLayout(1, 0, 600, 0, 4).maxStars, 1, 'maxStars 脏值兜底为 1 格');
+      assert.strictEqual(X.starStripLayout(1, 0, 600, 13, -3, 3).count, 0, '脏负数不会画出反向格');
+      assert.strictEqual(X.starStripLayout(1, 0, 600, 0, 4, 3).maxStars, 1, 'maxStars 脏值兜底为 1 格');
     }],
-    ['五档视口实测：drawHud 写出的 13 格几何不自交', () => {
+    // T10 Minor-2：闭包偷读 G.maxHp 的 helper 不可能是纯函数——污染全局就能改结果。
+    ['starStripLayout 是真纯函数：maxHp 显式传参，不读 G（T10 Minor-2）', () => {
+      const { X } = harness.load();
+      X.G.maxHp = 5;                                    // 故意污染全局
+      const polluted = X.starStripLayout(1, 0, 600, 12, 5, 3);
+      X.G.maxHp = 3;
+      const clean = X.starStripLayout(1, 0, 600, 12, 5, 3);
+      assert.deepStrictEqual(plain(polluted), plain(clean),
+        '同参结果不得随 G.maxHp 变化 —— areaX 必须用显式 maxHp 参数');
+      assert.strictEqual(clean.areaX, 100 + 3*28 + 14, 'areaX = barX + 100*s + maxHp*28*s + 14*s');
+    }],
+    ['五档视口实测：drawHud 写出的 12 格几何不自交（RULING T10-3 上限 + Minor-1 逐档切片）', () => {
       const { X, sandbox, textLog } = harness.load();
       const seen = {};
       for (const [w, h] of [[320, 568], [375, 812], [768, 1024], [1024, 768], [1280, 800]]){
         sandbox.window.innerWidth = w; sandbox.window.innerHeight = h;
         X.resize();
         X.startGame();
-        X.G.stars = 13;
+        X.G.stars = 12;
         X.G.state = 'play';
+        // Minor-1：textLog 是整场的累加器，必须按视口切片，否则"读数/+N"可能只是
+        // 更早视口留下的渲染在替本视口过关。
+        const t0 = textLog.length;
         X.render();
+        const txt = textLog.slice(t0);
         const lay = plain(X.G.starLayout);
         assert.ok(lay, w + 'x' + h + ' drawHud 必须写出星条几何（G.starLayout）');
-        assert.strictEqual(lay.maxStars, 13, w + 'x' + h + ' HUD 上限不再硬编码 9');
+        assert.strictEqual(lay.maxStars, 12, w + 'x' + h + ' HUD 上限 = 合法可打满的 12（RULING T10-3）');
         if (lay.mode === 'pips'){
           assert.ok(lay.starR > 0 && lay.spacing > 0, w + 'x' + h + ' 星格几何非正：' + JSON.stringify(lay));
           assert.ok(2*lay.starR <= lay.spacing + 1e-9, w + 'x' + h + ' 星格重叠：' + JSON.stringify(lay));
-          assert.ok(lay.areaX + lay.spacing*(13 - 0.5) <= lay.barX + lay.barW + 1e-6,
-            w + 'x' + h + ' 第 13 格越出 HUD 条：' + JSON.stringify(lay));
+          assert.ok(lay.areaX + lay.spacing*(12 - 0.5) <= lay.barX + lay.barW + 1e-6,
+            w + 'x' + h + ' 第 12 格越出 HUD 条：' + JSON.stringify(lay));
         } else {
-          const txt = textLog.filter(t => /^★\s*\d+\/\d+$/.test(t));
-          assert.ok(txt.length, w + 'x' + h + ' 退化模式要写出 ★ n/max 读数');
-          assert.ok(txt.some(t => t.replace(/\s/g, '') === '★13/13'),
-            w + 'x' + h + ' 读数应显示 13/13，实得 ' + JSON.stringify(txt));
+          const read = txt.filter(t => /^★\s*\d+\/\d+$/.test(t));
+          assert.ok(read.length, w + 'x' + h + ' 退化模式要写出 ★ n/max 读数');
+          assert.ok(read.some(t => t.replace(/\s/g, '') === '★12/12'),
+            w + 'x' + h + ' 读数应显示 12/12，实得 ' + JSON.stringify(read));
         }
         seen[w + 'x' + h] = lay.mode;
-        X.G.stars = 15; X.render();
+        const t1 = textLog.length;
+        X.G.stars = 14; X.render();   // 14 = 12 满 + 溢出 2 → "+2"
+        const txt2 = textLog.slice(t1);
         if (seen[w + 'x' + h] === 'pips'){
-          assert.ok(textLog.some(t => t === '+' + (15 - 13)), w + 'x' + h + ' pips 模式超上限要亮 +N');
+          assert.ok(txt2.some(t => t === '+' + (14 - 12)), w + 'x' + h + ' pips 模式超上限要亮 +N');
         }
       }
       // 至少 3 档（平板横竖屏）真的画格子，否则这条测试等于什么都没验
       assert.ok(Object.values(seen).filter(m => m === 'pips').length >= 3, JSON.stringify(seen));
+    }],
+    // RULING T10-3：分母从不可达的 13 修正为可达成的 12（每只上限 3/4/5；第 1 只携带种子
+    // 为 0 且只有 3 词，maxCombo 至多 3，永远吃不到连击星）。这条测试证明"整条打满"合法可达。
+    ['星条可被合法游玩完全点亮：3 + 4 + 5 = 12 = G.maxStars（RULING T10-3）', () => {
+      const { X, sandbox, textLog } = harness.load(); X.Store.data = {};
+      sandbox.window.innerWidth = 1024; sandbox.window.innerHeight = 768;
+      X.resize();
+      X.startGame();
+      assert.strictEqual(X.G.maxStars, 12);
+      // 第 1 只：3 题全对也只能 maxCombo=3 → 无连击星，封顶 3
+      X.G.round = { mode:'battle', combo:3, maxCombo:3 }; X.G.wrongTries = 0;
+      assert.strictEqual(X.awardMonsterStars(), 3, '第 1 只封顶 3 星（够不到 5 连击）');
+      // 第 2 只：携带 3 连击再对 2 题 → 5 连击 → 3+1=4
+      X.G.round = { mode:'battle', combo:5, maxCombo:5 }; X.G.wrongTries = 0;
+      assert.strictEqual(X.awardMonsterStars(), 4, '第 2 只封顶 4 星（含连击星）');
+      // 第 3 只 = Task 11 的 Boss：3 + 1 连击 + 1 Boss = 5。本分支还没有 isBoss 项，按 +5 模拟
+      X.G.stars += 5;
+      assert.strictEqual(X.G.stars, X.G.maxStars, '一关理论最大 3+4+5=12 == 星条上限：满条可达');
+      X.G.state = 'play';
+      const t0 = textLog.length;
+      X.render();
+      const lay = plain(X.G.starLayout);
+      assert.strictEqual(lay.mode, 'pips', '1024×768 应画格子');
+      assert.strictEqual(lay.count, 12);
+      assert.strictEqual(lay.count, lay.maxStars, '12 格全亮（drawHud 的 on = i < count 覆盖整行）');
+      assert.strictEqual(lay.overflow, 0, '正好满条不算溢出');
+      assert.ok(!textLog.slice(t0).some(t => /^\+\d+$/.test(t)), '满条不得画 +N 溢出标签');
+    }],
+    // T10 Minor-3：text 模式数字读数的测量左缘不得压上心形带（心形 :4262-4269，读数 :4339-4346）。
+    // harness 的 measureText = len*10 与字号无关（保守高估），所以这条断言钉的是"右锚点 + 文本
+    // 宽度"，钉不了字号预留本身（预留已改按星区左缘 areaX 量，见 drawHud 与报告）。320×568 /
+    // 375×812 两档心形带自身越出白条右缘（报告 §5-2 既有现象）：条内任何摆位都无解，几何断言
+    // 只在"白条装得下整段心形带"的视口上执行，窄屏留给真机清单复核。
+    ['text 模式数字读数左缘不与心形带重叠（T10 Minor-3）', () => {
+      const { X, sandbox } = harness.load();
+      let checked = 0;
+      for (const [w, h] of [[320, 568], [375, 812], [470, 812], [500, 812], [768, 1024], [1024, 768], [1280, 800]]){
+        sandbox.window.innerWidth = w; sandbox.window.innerHeight = h;
+        X.resize(); X.startGame();
+        X.G.stars = X.G.maxStars; X.G.state = 'play';
+        X.render();
+        const lay = plain(X.G.starLayout);
+        if (!lay || lay.mode !== 'text') continue;   // pips 模式几何由 starStripLayout 用例锁
+        const s = lay.s, barX = lay.barX, barW = lay.barW, maxHp = X.G.maxHp;
+        const heartsRight = barX + 100*s + (maxHp - 1) * 28*s + 11*s;   // 最后一颗心的右缘（半径 ~11*s）
+        if (heartsRight > barX + barW) continue;     // 心形带越出白条：既有现象，不是读数摆位的错
+        const txt = '★ ' + lay.total + '/' + lay.maxStars;
+        const leftEdge = (barX + barW - 14*s) - txt.length * 10;        // 右对齐锚点 − harness 实测宽度
+        assert.ok(leftEdge >= heartsRight - 1e-6,
+          w + 'x' + h + ' 读数压上心形带：leftEdge=' + leftEdge.toFixed(1) + ' < heartsRight=' + heartsRight.toFixed(1));
+        checked++;
+      }
+      assert.ok(checked >= 1, '至少一个视口真的执行了几何断言，否则这条测试是死的');
     }],
     // T9-M2：PAL_UNLOCK 漏配一个 id 时，收集册的色板格不得每帧抛异常
     ['未映射的 palN id 只画灰格，不再让 drawCollection 每帧抛', () => {
@@ -346,13 +418,13 @@ module.exports = {
       X.render();   // 旧写法：PALETTES[undefined % 6] → p=undefined → p.body 抛 TypeError
       assert.strictEqual(X.G.collRects.length, 7, '6 格 + 1 个未映射格都要画出来');
     }],
-    ['通关页星条分母跟 maxStars 走（13 而非 MONSTERS_PER_LEVEL*3=9）', () => {
+    ['通关页星条分母跟 maxStars 走（RULING T10-3：12 而非 MONSTERS_PER_LEVEL*3=9）', () => {
       const { X, textLog } = harness.load();
       X.Store.meta = EMPTY();
       X.G.stars = 11; X.showClear(); X.render();
       const den = textLog.filter(t => /★ × \d+ \/ \d+/.test(t));
       assert.ok(den.length, '结算页要画星条读数');
-      assert.ok(den.some(t => t.indexOf('/ 13') > 0), '分母必须是 13，实得 ' + JSON.stringify(den));
+      assert.ok(den.some(t => t.indexOf('/ 12') > 0), '分母必须是可达成的 12，实得 ' + JSON.stringify(den));
       assert.ok(!den.some(t => /\/ 9$/.test(t)), '不得再出现旧的硬编码 9 分母');
     }],
   ],

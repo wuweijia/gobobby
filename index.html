@@ -2243,11 +2243,17 @@ const G = {
   roundNo: 1,      // 本关当前第几只怪兽（HUD 1/3、cheer 标题、LEVEL CLEAR 判定）
   round: null,     // Round Runner 内核实例：每只怪兽一个，startRound 置 null 后由 ask 懒建
   stars: 0,
-  // 一关星条上限（HUD/结算页的分母）：普通每只 3 基础 +1 连击 = 4，Task 11 的 Boss 5 → 4+4+5=13。
-  // 旧的 9（MONSTERS_PER_LEVEL*3）硬编码在 drawHud 与 drawClear，Task 10 起统一读这里。
-  maxStars: 13,
+  // 一关星条上限（HUD/结算页的分母）= 每只封顶 3/4/5 → 3+4+5 = 12（RULING T10-3）。
+  // 第 1 只的携带种子是 0 且只有 3 词，maxCombo 至多 3，永远吃不到连击星 → 封顶 3；
+  // 第 2 只携带 3 再连对 2 题到 5 连击 → 3+1=4；第 3 只是 Task 11 的 Boss → 3+1连击+1Boss=5。
+  // spec 的 4+4+5=13 默认第 1 只也能吃连击星，携带设计下不成立：3–6 岁的奖励表里摆一个
+  // 打不满的分母等于"永远失败"，所以按裁定修数字而不是修机制。旧的 9 硬编码已统一读这里。
+  maxStars: 12,
   // 星条几何（drawHud 每帧写）：vm 测试里 Proxy ctx 看不见 fillText/画圆，只能从这里验布局
   starLayout: null,
+  // 5 连击结算的全屏金色特效（spec 4.6）触发次数：awardMonsterStars 里 comboBonus===1 才 +1。
+  // 与 starLayout 同姿势，是测试观测钩子；特效本体复用彩纸/白闪/震屏既有原语，零新美术。
+  comboFx: 0,
   gold: false,
   heroIndex: 0,
   levelIdx: 0,
@@ -2470,14 +2476,30 @@ function popMonster(){
 }
 
 // 每只怪兽按本只答错次数给 1~3 星；本只历史最高连击 ≥5 再 +1 星（spec 4.6）。
-// wrongTries 是"每只"独立计数（startRound 归零），maxCombo 则跨只携带（RULING T10-1），
-// 所以普通怪单只上限 4 星 → 一关 3 只 = 13（G.maxStars）。Boss 的 +1 归 Task 11。
+// wrongTries 是"每只"独立计数（startRound 归零），maxCombo 则跨只携带（RULING T10-1）。
+// 每只封顶 3/4/5（第 1 只携带种子 0 + 3 词 → maxCombo 至多 3，吃不到连击星）→ 一关 12 星
+// = G.maxStars（RULING T10-3）。Boss 的 +1 归 Task 11。
 function awardMonsterStars(){
   const comboBonus = (G.round && G.round.maxCombo >= 5) ? 1 : 0;
   const n = Math.max(1, 3 - G.wrongTries) + comboBonus;
   G.stars += n;
   G.starPop = 1;
   AudioFX.chime();
+  if (comboBonus === 1){
+    // spec 4.6（RULING T10 修复轮补上）：combo≥5 的本只结算带全屏金色特效。零新美术，
+    // 全部复用既有原语与衰减通路（update 的 particles/flash/shake 每条都已存在）：
+    //   spawnConfetti —— 全屏彩纸雨，色板本身含 #ffd85c 金；
+    //   burst(GOLD.glow) —— 主角上方两层金色冲击环 + 金火花；
+    //   flashFrame/flashAlpha —— 全屏白闪；shakeMag —— 震屏。
+    // G.comboFx 是计数钩子（与 G.starLayout 同姿势），让测试能断言"发没发"。
+    // 刻意不碰下面"每局一次"的 G.gold 解锁块：那是另一类事件（run 级），两者同帧可共存。
+    spawnConfetti(24);
+    burst(L.ultra.x, L.ultra.y - 60*S, GOLD.glow, 14);
+    G.flashFrame = 0.06;
+    G.flashAlpha = Math.max(G.flashAlpha, 0.24);
+    G.shakeMag = Math.max(G.shakeMag, 16*S);
+    G.comboFx++;
+  }
   if (!G.gold && G.stars >= 5){
     G.gold = true;
     G.banner = { t: 0, life: 2.6 };
@@ -2538,8 +2560,9 @@ function startGame(){
   // T9-M3：浮层命中矩形与 collection 态一起清，和 exitToSelect 对齐（否则残留格子继续吞点击）
   G.collPanel = null; G.collClose = null; G.collRects = [];
   G.stars = 0;
-  G.maxStars = 13;   // 连击额外星 + Task 11 的 Boss 星：4+4+5，星条不再硬编码 9
+  G.maxStars = 12;   // RULING T10-3：每只封顶 3/4/5 → 3+4+5=12（第 1 只种子 0 吃不到连击星，详见 G 字面量注释）
   G.gold = false;
+  G.comboFx = 0;     // 连击结算金色特效计数随新一局归零（观测钩子，同 starLayout 姿势）
   G.combo = 0;       // 新一局连击从 0 起步（跨只携带的种子也在这里归零）
   G.particles = [];
   G.confetti = [];
@@ -2610,6 +2633,10 @@ function startRound(){
   G.review = null;  // 教师面板切关等旁路也从这里过：任何战斗回合开始都终结复习会话
   G.options = [];
   G.beam = null;
+  // T10 Minor-4：新怪兽一律掐掉上一只残留的攻击描述。当前分支没有可达的"陈旧 strike"
+  // 窗口（impact 与 restartGame/exitToSelect 都会清），但 startRound 是每只怪兽的兜底
+  // 复位点，这里补一刀把整类 bug 关死：庆祝/结算旁路若跳过 impact，旧 strike 会带进新回合。
+  G.strike = null;
   // 同一关的 3 只是同一种造型，配色必须互不相同，否则三只看起来一样。
   // 取色池 = 跨局解锁池（RULING T9-1b）：基础 0/1/2 恒可用来保证 3 只互异无需回填；
   // freePals 穷尽时的兜底也只能在池内随机——旧写法 randi(0, PALETTES.length-1) 会漏出锁定配色。
@@ -3027,8 +3054,9 @@ function restartGame(){
   G.overT = 0;
   G.overPhase = 0;
   G.stars = 0;
-  G.maxStars = 13;   // 同 startGame：星条上限 13（4+4+5）
+  G.maxStars = 12;   // 同 startGame：星条上限 12（3+4+5，RULING T10-3）
   G.gold = false;
+  G.comboFx = 0;     // 同 startGame：连击结算金色特效计数归零
   G.roundNo = 1;
   G.round = null;
   G.review = null;   // 同 startGame：重开战斗前终结复习分派
@@ -3129,7 +3157,7 @@ function showClear(){
   G.state = 'clear';
   // 星星汇入跨局档（spec 4.5）：本关 G.stars 全部进 meta.stars（addStars 只增不减、内部落盘）。
   // 本轮新解锁的 id 交给 drawClear 的星条图标行（G.clearUnlock）。刻意不做防刷（RULING T9-4）：
-  // 重打同一关再攒一次星是允许的；阶梯阈值按 Task 8 契约原样保留，不迁就 13 星容量改数值。
+  // 重打同一关再攒一次星是允许的；阶梯阈值按 Task 8 契约原样保留，不迁就 12 星容量（RULING T10-3）改数值。
   const res = Store.addStars(G.stars || 0);
   G.clearUnlock = res.newlyUnlocked.slice();
   // 本关学过的词仍是 9 张回顾卡，但主动检索（spec 4.4）只考**刚打败那只**的 ≤3 个词：
@@ -4208,18 +4236,19 @@ function drawOptions(){
   ctx.textBaseline = 'alphabetic';
 }
 
-// ===== 星条几何（Task 10 / RULING T10-2）=====
-// 一关最多 13 星，但 HUD 星条的可用宽度只有 barW - 210*s：竖屏小尺寸下连旧的 9 格都已经
-// 挤成负步长（星格反向叠出去、盖住心形血条），13 格更不可能画开。所以把几何抽成纯函数：
+// ===== 星条几何（Task 10 / RULING T10-2，上限按 RULING T10-3 为 12）=====
+// 一关最多 12 星，但 HUD 星条的可用宽度只有 barW - 210*s：竖屏小尺寸下连旧的 9 格都已经
+// 挤成负步长（星格反向叠出去、盖住心形血条），12 格更不可能画开。所以把几何抽成纯函数：
 //   步长 >= STAR_PIP_MIN_GAP*s 才画格子，且半径随步长收缩（2R <= spacing 永不自交）；
 //   跌破下限退化成 "★ n/max" 一行数字读数。drawHud 只消费这里算出的几何，测试也走同一条数学
 //   （vm 里 ctx 是 Proxy 桩，画圆与 fillText 都不可观测，G.starLayout 是唯一的实测入口）。
-// areaX 的心形带偏移沿用 G.maxHp —— 与 drawHud 画心用的是同一处事实，避免两条偏移各自漂移。
+// maxHp 按参数传入（T10 Minor-2）：之前闭包偷读 G.maxHp，"纯函数"名不副实——污染全局就能
+// 改结果，测试也无法不碰 G 就验面积数学。调用点（drawHud）仍传 G.maxHp，与画心用的是同一处事实。
 const STAR_PIP_MIN_GAP = 12;
-function starStripLayout(s, barX, barW, maxStars, stars){
+function starStripLayout(s, barX, barW, maxStars, stars, maxHp){
   const slots = Math.max(1, Math.round(maxStars) || 0);
   const got = Math.max(0, Math.round(stars) || 0);
-  const areaX = barX + 100*s + (G.maxHp || 3) * 28 * s + 14*s;
+  const areaX = barX + 100*s + (maxHp || 3) * 28 * s + 14*s;
   const areaW = barX + barW - areaX - 12*s;
   const spacing = areaW / slots;
   const starR = Math.min(13*s, spacing * 0.42);
@@ -4311,8 +4340,8 @@ function drawHud(){
   }
 
   if (!rv){
-    // 星格数 = G.maxStars（Task 10 起 13，不再硬编码 9）；装不下就换成一行数字读数
-    const lay = starStripLayout(s, barX, barW, G.maxStars, G.stars);
+    // 星格数 = G.maxStars（RULING T10-3：可达成的 12，不再硬编码 9/13）；装不下就换成一行数字读数
+    const lay = starStripLayout(s, barX, barW, G.maxStars, G.stars, G.maxHp);
     G.starLayout = lay;
     if (lay.mode === 'pips'){
       const starR = lay.starR;
@@ -4338,7 +4367,12 @@ function drawHud(){
     } else {
       // 数字读数靠 HUD 条右端对齐（不向左叠进心形血条），字号按可用宽度收，绝不吹破条外
       const txt = '★ ' + lay.total + '/' + lay.maxStars;
-      const size = Math.max(11, Math.min(18*s, (barW - 100*s) > 0 ? (barW - 100*s)/Math.max(4, txt.length*0.62) : 11*s));
+      // T10 Minor-3（review 裁定的兜底）：字号预留按星区左缘 lay.areaX 量，而不是 barX + 100*s。
+      // 心形带自身占 maxHp*28*s 宽，从心形起点量会让读数的测量左缘压上最后一颗心；
+      // room = 右对齐锚点 − areaX 时，只要字号没跌破 11px 下限，左缘必然落在星区内、不与心重叠。
+      // （320×568/375×812 这类极窄档心形带本就越出白条——既有现象，见 task-10-report §5-2，真机清单复核。）
+      const room = barX + barW - 14*s - lay.areaX;
+      const size = Math.max(11, Math.min(18*s, room > 0 ? room/Math.max(4, txt.length*0.62) : 11*s));
       ctx.font = `800 ${size}px ${FONT}`;
       ctx.fillStyle = '#f0a500';
       ctx.textAlign = 'right';
@@ -5469,8 +5503,8 @@ function drawClear(){
 
   ctx.font = `900 ${26*s}px ${FONT}`;
   ctx.fillStyle = '#ffd85c';
-  // 分母走 G.maxStars（Task 10 起 13）：MONSTERS_PER_LEVEL*3=9 是连击加成之前的历史值，
-  // 只留在注释里作历史，画面上不得再出现（否则连击多出来的星在结算页看不见）。
+  // 分母走 G.maxStars（RULING T10-3：可达成的 12）：MONSTERS_PER_LEVEL*3=9 是连击加成之前的历史值，
+  // 只留在脏值兜底与注释里作历史，画面上不得再出现（否则连击多出来的星在结算页看不见）。
   const starTxt = '★ × ' + G.stars + ' / ' + (G.maxStars || MONSTERS_PER_LEVEL*3);
   const starY = headY + headSize + mh + 62*s;
   const unl = G.clearUnlock || [];
