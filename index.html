@@ -962,20 +962,24 @@ const Store = {
   },
 
   // 记录一次作答，更新熟练度与下次复习时间
-  record(word, correct, now){
-    now = now || Date.now();
+  record(word, correct, opts){
+    opts = opts || {};
+    const now = opts.now || Date.now();
+    const advance = opts.advance !== false;          // 默认推进熟练度
     const e = this.entry(word);
     e.seen++;
     if (correct){
       e.ok++;
-      e.streak++;
-      // 第一次答对就离开 stage0：否则 due≈now 会让它"立刻到期"、每轮都被重抽
-      if (e.stage === 0){ e.stage = 1; e.streak = 0; }
-      else if (e.streak >= 2){
-        e.stage = Math.min(REVIEW_STEPS.length - 1, e.stage + 1);
-        e.streak = 0;
+      if (advance){
+        e.streak++;
+        // 第一次答对就离开 stage0：否则 due≈now 会让它"立刻到期"、每轮都被重抽
+        if (e.stage === 0){ e.stage = 1; e.streak = 0; }
+        else if (e.streak >= 2){
+          e.stage = Math.min(REVIEW_STEPS.length - 1, e.stage + 1);
+          e.streak = 0;
+        }
       }
-    } else {
+    } else if (advance){
       e.streak = 0;
       e.stage = Math.max(0, e.stage - 1);
     }
@@ -1060,8 +1064,6 @@ function roundQuestion(round, basePool){
 }
 
 // 结算一次作答：更新内核数据 + 写 SRS，返回表现层要消费的结果
-// 注：Store.record 目前仍是 (word, correct, now?) 三参标量签名；
-//     { now, advance } 选项形式由 Task 4 落地，这里先保持两参调用以行为等价。
 function roundResult(round, q, correct, now){
   const word = q.word;
   round.stats[word.w] = round.stats[word.w] || { word, ok:0, total:0 };
@@ -1069,7 +1071,7 @@ function roundResult(round, q, correct, now){
   if (correct) round.stats[word.w].ok++;
   const battle = round.mode === 'battle';
   const advance = battle;                 // 只有战斗推进熟练度 stage（复习/mini 见 Task 8）
-  Store.record(word.w, correct);
+  Store.record(word.w, correct, { now, advance });
 
   let hint = null, damage = 0, next = { advance:false, done:false };
   if (correct){
