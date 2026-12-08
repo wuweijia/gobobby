@@ -781,7 +781,7 @@ const BANK = {
     { w:"backpack", es:['🎒'] },
     { w:"pancake", es:['🥞'] },
     { w:"alarm", es:['⏲️'] },
-    { w:"nighty", es:['🌃'] },
+    { w:"morning", es:['☀️'] },
     { w:"stretch", es:['🧘'] },
     { w:"on time", es:['⏱️'] },
     { w:"up", es:['⬆️'] },
@@ -821,7 +821,7 @@ const BANK = {
     { w:"brain", es:['🧠'] },
     { w:"hand", es:['🙋'] },
     { w:"school", es:['🏫'] },
-    { w:"song", es:['🎶'] },
+    { w:"song", es:['🎤'] },
     { w:"trash", es:['🗑️'] },
     { w:"recycle", es:['♻️'] },
     { w:"calendar", es:['📅'] },
@@ -905,7 +905,7 @@ const BANK = {
     { w:"seat belt", es:['💺'] },
     { w:"life vest", es:['🦺'] },
     { w:"mask", es:['😷'] },
-    { w:"siren", es:['🚨'] },
+    { w:"sharp", es:['🔪'] },
     { w:"plug", es:['🔌'] },
     { w:"traffic light", es:['🚦'] },
     { w:"hammer", es:['🔨'] },
@@ -913,7 +913,7 @@ const BANK = {
     { w:"germs", es:['🦠'] },
     { w:"police car", es:['🚓'] },
     { w:"lock", es:['🔒'] },
-    { w:"tools", es:['🛠️'] },
+    { w:"fire", es:['🔥'] },
     { w:"street", es:['🛣️'] },
     { w:"zebra crossing", es:['🚸'] },
   ],
@@ -927,7 +927,7 @@ const BANK = {
     { w:"rainbow", es:['🌈'] },
     { w:"moon", es:['🌙'] },
     { w:"star", es:['⭐'] },
-    { w:"day", es:['🌞'] },
+    { w:"lightning", es:['⚡'] },
     { w:"night", es:['🌒'] },
     { w:"noon", es:['🕛'] },
     { w:"evening", es:['🌆'] },
@@ -2208,7 +2208,7 @@ const Speech = (() => {
 //       文件缺失或播放失败自动回退浏览器 SpeechSynthesis，保证离线/漏拷目录也不哑 =====
 const Pron = (() => {
   const BASE = 'audio/us/';
-  const AV = 'el3';               // 音频批次号：tools/gen-audio.py 每次重生成后自动 +1，用于击穿 PWA 缓存
+  const AV = 'el4';               // 音频批次号：tools/gen-audio.py 每次重生成后自动 +1，用于击穿 PWA 缓存
   const QS = /^https?:$/.test(location.protocol) ? '?v=' + AV : '';   // file:// 下查询串会打断本地文件查找
   const miss = {};                 // slug→true：该音频不可用，后续不再尝试
   let cur = null;
