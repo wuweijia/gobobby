@@ -240,21 +240,21 @@ const BANK = {
     { w:"soda", es:['🥤'] },
   ],
   colors: [
-    { w:"red", es:['🔴'] },
-    { w:"blue", es:['🔵'] },
-    { w:"green", es:['🟢'] },
-    { w:"yellow", es:['🟡'] },
-    { w:"pink", es:['🌸'] },
-    { w:"black", es:['⚫'] },
-    { w:"white", es:['⚪'] },
-    { w:"purple", es:['🟣'] },
-    { w:"brown", es:['🟤'] },
-    { w:"grey", es:['🩶'] },
-    { w:"orange color", es:['🟠'] },
-    { w:"silver", es:['🩶'] },
-    { w:"gold", es:['🟡'] },
-    { w:"beige", es:['🟤'] },
-    { w:"navy", es:['🔵'] },
+    { w:"red", crayon:'#e53935' },
+    { w:"blue", crayon:'#2f80ed' },
+    { w:"green", crayon:'#3fb950' },
+    { w:"yellow", crayon:'#ffd60a' },
+    { w:"pink", crayon:'#ff8fc7' },
+    { w:"black", crayon:'#23272e' },
+    { w:"white", crayon:'#ffffff' },
+    { w:"purple", crayon:'#8e4fd8' },
+    { w:"brown", crayon:'#8b5a2b' },
+    { w:"grey", crayon:'#9aa3ad' },
+    { w:"orange color", crayon:'#ff8c1a' },
+    { w:"silver", crayon:'#cfd6de', metal:true },
+    { w:"gold", crayon:'#f0b429', metal:true },
+    { w:"beige", crayon:'#e9d8b4' },
+    { w:"navy", crayon:'#1d3b8b' },
   ],
   numbers: [
     { w:"one", es:['1️⃣'] },
@@ -900,7 +900,7 @@ const emojiOk = (() => {
   fn.reset = () => { memo.clear(); notdef = null; };
   return fn;
 })();
-function wordUsable(w){ return !!w && ((w.px && DOODLES[w.px]) || ((w.es || []).length > 0 && w.es.every(emojiOk))); }
+function wordUsable(w){ return !!w && ((w.px && DOODLES[w.px]) || !!w.crayon || ((w.es || []).length > 0 && w.es.every(emojiOk))); }
 
 // UltraEmoji webfont 加载完成后重测：canvas 绘制不触发字体加载，逐面主动 load（unicode-range 分片无法用 load(font) 命中）；超时则维持系统字体结论
 if (document.fonts && document.fonts.values){
@@ -1236,91 +1236,219 @@ function heroSprite(heroIdx, pose){
   return bakeSprite('hero:'+heroIdx+':'+pose, ULTRA_W, ULTRA_H, heroParts(pose), ramps, {outline:'#121a24'});
 }
 
-// ---------- 恐龙 ----------
-const DINO_W = 56, DINO_H = 38;
-function dinoParts(type, frame, W){
-  const P=[]; const bob = frame===1 ? -0.9 : 0;
-  const B='body', L='leg', BL='belly', C='claw', H='horn', E='eye', D='dark';
+// ---------- 怪兽 ----------
+const MON_W = 56, MON_H = 38;
 
-  if (type==='trex'){
-    P.push({t:'cap', x1:36,y1:22+bob, x2:53,y2:16+bob, r:4.4, mat:B});
-    P.push({t:'ell', x:30,y:22+bob, rx:12,ry:8.2, mat:B});
-    P.push({t:'cap', x1:21,y1:18+bob, x2:16,y2:12+bob, r:5.0, mat:B});
-    P.push({t:'ell', x:12,y:11+bob, rx:7,ry:5.5, mat:B});
-    P.push({t:'cap', x1:7,y1:11+bob, x2:2,y2:11+bob, r:3.8, mat:B});
-    P.push({t:'cap', x1:3,y1:15+bob, x2:10,y2:15+bob, r:2.5, mat:B});
-    P.push({t:'ell', x:12.5,y:9+bob, rx:1.85,ry:1.65, mat:E});
-    P.push({t:'ell', x:28,y:24+bob, rx:7.2,ry:4.4, mat:BL});
-    P.push({t:'cap', x1:20,y1:23+bob, x2:17,y2:27+bob, r:1.7, mat:B});
-    P.push({t:'cap', x1:31,y1:26+bob, x2:28.5,y2:33, r:3.4, mat:L});
-    P.push({t:'ell', x:27,y:34.2, rx:4.2,ry:1.8, mat:C});
-    P.push({t:'cap', x1:38,y1:26+bob, x2:37,y2:33, r:3.4, mat:L});
-    P.push({t:'ell', x:35.5,y:34.2, rx:4.2,ry:1.8, mat:C});
-    for (let i=0;i<4;i++) P.push({t:'tri', a:[20+i*3.4,17+bob], b:[22+i*3.4,17+bob], c:[21+i*3.4,13+bob], mat:D});
+// 每关一只专属怪兽，造型必须一眼是"外星生物"而不是动物
+const LEVEL_MONSTERS = ['cyclops', 'trieye', 'tentacle', 'winged', 'maw', 'fuzz', 'kaiju'];
+
+// 反击张嘴的位置：[x, y, 宽, 高度倍数, 颜色]，精灵坐标
+const MONSTER_MOUTH = {
+  cyclops:  [13, 23.5, 5.5, 1],
+  trieye:   [21, 28.5, 5, 1],
+  tentacle: [12.5, 21, 6, 1],
+  winged:   [8, 19.6, 6, 1],
+  maw:      [12, 17, 8, 2.4, '#e0456a'],
+  fuzz:     [14, 23.5, 6, 1],
+  kaiju:    [6, 19.8, 5, 1]
+};
+
+function monsterParts(type, frame){
+  const P=[]; const bob = frame===1 ? -0.9 : 0;
+  const B='body', L='leg', BL='belly', C='claw', H='horn', E='eye', E2='eye2', D='dark', F='fang', G='glow', S='spot', PU='pupil', M='mouth';
+  const eye = (x, y, r, m) => {
+    P.push({t:'ell', x, y:y+bob, rx:r, ry:r, mat:m||E});
+    P.push({t:'ell', x:x-r*0.22, y:y+bob+r*0.12, rx:r*0.48, ry:r*0.48, mat:PU});
+  };
+
+  if (type==='cyclops'){
+    P.push({t:'ell', x:27,y:22+bob, rx:15, ry:11.5, mat:B});
+    P.push({t:'ell', x:25,y:27+bob, rx:9, ry:5.5, mat:BL});
+    P.push({t:'ell', x:17,y:16+bob, rx:5.4, ry:5.4, mat:E});
+    P.push({t:'ell', x:16.2,y:16.4+bob, rx:2.5, ry:2.5, mat:PU});
+    P.push({t:'ell', x:15.2,y:15.2+bob, rx:0.9, ry:0.9, mat:F});
+    P.push({t:'tri', a:[20,11+bob], b:[24,12+bob], c:[18.5,3+bob], mat:H});
+    P.push({t:'tri', a:[30,11+bob], b:[34,12+bob], c:[33,3+bob], mat:H});
+    P.push({t:'tri', a:[12,24+bob], b:[15,24+bob], c:[13.5,28+bob], mat:F});
+    P.push({t:'tri', a:[17,25+bob], b:[20,25+bob], c:[18.5,29+bob], mat:F});
+    P.push({t:'cap', x1:13,y1:23+bob, x2:7,y2:26+bob, r:2.2, mat:B});
+    P.push({t:'ell', x:6.5,y:26.5+bob, rx:2.3, ry:2.3, mat:C});
+    P.push({t:'cap', x1:22,y1:30, x2:21,y2:33, r:3.0, mat:L});
+    P.push({t:'cap', x1:33,y1:30, x2:34,y2:33, r:3.0, mat:L});
+    P.push({t:'ell', x:20,y:35.2, rx:4.2, ry:1.5, mat:C});
+    P.push({t:'ell', x:35,y:35.2, rx:4.2, ry:1.5, mat:C});
+    P.push({t:'ell', x:35,y:17+bob, rx:2.6, ry:2, mat:S});
+    P.push({t:'ell', x:39,y:22+bob, rx:2, ry:1.6, mat:S});
+    P.push({t:'ell', x:31,y:13+bob, rx:1.8, ry:1.4, mat:S});
   }
-  else if (type==='trike'){
-    P.push({t:'cap', x1:38,y1:24, x2:53,y2:20, r:4.2, mat:B});
-    P.push({t:'ell', x:31,y:24+bob, rx:12,ry:8.0, mat:B});
-    P.push({t:'cap', x1:22,y1:21+bob, x2:19,y2:17+bob, r:4.6, mat:B});
-    P.push({t:'ell', x:18,y:12+bob, rx:9.2,ry:8.2, mat:D});
-    P.push({t:'ell', x:18,y:12+bob, rx:7.0,ry:6.2, mat:B});
-    P.push({t:'ell', x:10,y:16+bob, rx:6.0,ry:5.2, mat:B});
-    P.push({t:'tri', a:[5,14+bob], b:[5,18+bob], c:[0,17+bob], mat:B});
-    P.push({t:'tri', a:[8,12+bob], b:[11,12+bob], c:[8.5,4+bob], mat:H});
-    P.push({t:'tri', a:[12,11+bob], b:[15,11+bob], c:[15,3.5+bob], mat:H});
-    P.push({t:'tri', a:[3,15+bob], b:[4.6,17+bob], c:[0.5,13.5+bob], mat:H});
-    P.push({t:'ell', x:9,y:14+bob, rx:1.55,ry:1.35, mat:E});
-    P.push({t:'ell', x:29,y:26+bob, rx:7.2,ry:4.2, mat:BL});
-    for (const lx of [20,25.5,35,40.5]){
-      P.push({t:'cap', x1:lx,y1:26+bob, x2:lx-0.5,y2:33, r:2.6, mat:L});
-      P.push({t:'ell', x:lx-0.5,y:34.2, rx:3.0,ry:1.6, mat:C});
+  else if (type==='trieye'){
+    // 高塔身 + 竖排三眼 + 独角 + 背部发光球，没有尾巴和背刺，避免读成爬行动物
+    for (const lx of [21,27,33,39]){
+      P.push({t:'cap', x1:lx,y1:29, x2:lx,y2:33, r:2.4, mat:L});
+      P.push({t:'ell', x:lx,y:35.2, rx:3, ry:1.4, mat:C});
     }
+    P.push({t:'ell', x:29,y:19+bob, rx:12, ry:13, mat:B});
+    P.push({t:'ell', x:27,y:25+bob, rx:7, ry:6, mat:BL});
+    P.push({t:'ell', x:40,y:12+bob, rx:2.4, ry:2.4, mat:G});
+    P.push({t:'ell', x:42,y:19+bob, rx:2.2, ry:2.2, mat:G});
+    P.push({t:'ell', x:41,y:26+bob, rx:2, ry:2, mat:G});
+    P.push({t:'tri', a:[22,8+bob], b:[29,7+bob], c:[26,1.5+bob], mat:H});
+    P.push({t:'tri', a:[16,11+bob], b:[19,17+bob], c:[10,8+bob], mat:D});
+    eye(21, 12.5, 2.4, E);
+    eye(20, 19.5, 2.6, E2);
+    eye(21, 26, 2.4, E);
+    P.push({t:'tri', a:[15,27+bob], b:[18,27+bob], c:[16.5,31+bob], mat:F});
+    P.push({t:'tri', a:[19,28+bob], b:[22,28+bob], c:[20.5,32+bob], mat:F});
   }
-  else if (type==='stego'){
-    P.push({t:'cap', x1:39,y1:25, x2:53,y2:21, r:3.5, mat:B});
-    P.push({t:'tri', a:[48,22], b:[52,21], c:[50,15], mat:H});
-    P.push({t:'ell', x:32,y:24+bob, rx:12,ry:8.0, mat:B});
-    P.push({t:'cap', x1:22,y1:24+bob, x2:17,y2:21+bob, r:4.4, mat:B});
-    P.push({t:'ell', x:12,y:20+bob, rx:4.8,ry:3.6, mat:B});
-    P.push({t:'cap', x1:8,y1:20+bob, x2:4,y2:20+bob, r:2.5, mat:B});
-    P.push({t:'ell', x:11,y:19+bob, rx:1.45,ry:1.25, mat:E});
-    for (const [px,ph] of [[17,6],[22,8.5],[27,9.5],[32,8.5],[37,6]])
-      P.push({t:'tri', a:[px-3.6,17+bob], b:[px+3.6,17+bob], c:[px,17-ph+bob], mat:D});
-    P.push({t:'ell', x:30,y:26+bob, rx:7.0,ry:4.2, mat:BL});
-    for (const lx of [21,26.5,34,39.5]){
-      P.push({t:'cap', x1:lx,y1:26+bob, x2:lx-0.5,y2:33, r:2.5, mat:L});
-      P.push({t:'ell', x:lx-0.5,y:34.2, rx:2.9,ry:1.5, mat:C});
+  else if (type==='tentacle'){
+    // 圆顶 + 中央巨眼 + 触须，顶部三根短角，去掉眼柄避免读成章鱼
+    P.push({t:'cap', x1:16,y1:25, x2:12,y2:31, r:2.6, mat:L});
+    P.push({t:'cap', x1:12,y1:31, x2:8,y2:33, r:2.2, mat:L});
+    P.push({t:'cap', x1:23,y1:26, x2:22,y2:32, r:2.6, mat:L});
+    P.push({t:'cap', x1:22,y1:32, x2:19,y2:34, r:2.2, mat:L});
+    P.push({t:'cap', x1:31,y1:26, x2:32,y2:32, r:2.6, mat:L});
+    P.push({t:'cap', x1:32,y1:32, x2:35,y2:34, r:2.2, mat:L});
+    P.push({t:'cap', x1:38,y1:25, x2:42,y2:31, r:2.6, mat:L});
+    P.push({t:'cap', x1:42,y1:31, x2:46,y2:32, r:2.2, mat:L});
+    P.push({t:'ell', x:7.5,y:33, rx:1.7, ry:1.7, mat:G});
+    P.push({t:'ell', x:18.5,y:34, rx:1.7, ry:1.7, mat:G});
+    P.push({t:'ell', x:35.5,y:34, rx:1.7, ry:1.7, mat:G});
+    P.push({t:'ell', x:46.5,y:32, rx:1.7, ry:1.7, mat:G});
+    P.push({t:'tri', a:[22,8+bob], b:[25,8+bob], c:[23.5,2.5+bob], mat:H});
+    P.push({t:'tri', a:[27,7.5+bob], b:[30,7.5+bob], c:[28.5,1.5+bob], mat:H});
+    P.push({t:'tri', a:[32,9+bob], b:[35,9+bob], c:[33.5,3.5+bob], mat:H});
+    P.push({t:'ell', x:26,y:17+bob, rx:14, ry:11, mat:B});
+    P.push({t:'ell', x:26,y:23+bob, rx:15, ry:5, mat:B});
+    P.push({t:'ell', x:20,y:15+bob, rx:5.5, ry:5.5, mat:E});
+    P.push({t:'ell', x:19.2,y:15.4+bob, rx:2.5, ry:2.5, mat:PU});
+    P.push({t:'ell', x:18.2,y:14.2+bob, rx:0.9, ry:0.9, mat:F});
+    eye(29, 11, 2.2, E2);
+    eye(33.5, 17, 2.2, E);
+    P.push({t:'ell', x:38,y:13+bob, rx:2, ry:1.5, mat:S});
+    P.push({t:'tri', a:[14,22+bob], b:[16.5,22+bob], c:[15.2,25+bob], mat:F});
+    P.push({t:'tri', a:[19,22.5+bob], b:[21.5,22.5+bob], c:[20.2,25.5+bob], mat:F});
+  }
+  else if (type==='winged'){
+    // 三眼蝠翼怪：短吻、三只眼、尾端发光球，避免读成龙
+    P.push({t:'poly', pts:[[22,21+bob],[26,3+bob],[34,7+bob],[31,12+bob],[38,11+bob],[35,17+bob],[40,18+bob],[34,22+bob]], mat:D});
+    P.push({t:'poly', pts:[[32,21+bob],[44,5+bob],[54,9+bob],[49,14+bob],[55,16+bob],[47,22+bob]], mat:D});
+    P.push({t:'cap', x1:37,y1:27, x2:46,y2:30, r:2.2, mat:B});
+    P.push({t:'ell', x:47.5,y:30.5, rx:2.6, ry:2.6, mat:G});
+    P.push({t:'ell', x:28,y:24+bob, rx:10, ry:8, mat:B});
+    P.push({t:'ell', x:26,y:27+bob, rx:6, ry:4.5, mat:BL});
+    P.push({t:'ell', x:15,y:16+bob, rx:8, ry:7.5, mat:B});
+    P.push({t:'tri', a:[11,10+bob], b:[15,9+bob], c:[7,2+bob], mat:H});
+    P.push({t:'tri', a:[17,8.5+bob], b:[21,9.5+bob], c:[20,1.5+bob], mat:H});
+    eye(10.5, 15.5, 2.2, E);
+    eye(16.5, 15, 2.2, E);
+    eye(13.5, 10.8, 2.1, E2);
+    P.push({t:'tri', a:[8,20.5+bob], b:[10.5,20.5+bob], c:[9.2,24+bob], mat:F});
+    P.push({t:'tri', a:[12,21+bob], b:[14.5,21+bob], c:[13.2,24.5+bob], mat:F});
+    P.push({t:'cap', x1:20,y1:23+bob, x2:14,y2:26+bob, r:2, mat:B});
+    P.push({t:'ell', x:13,y:26.5+bob, rx:2.1, ry:2.1, mat:C});
+    P.push({t:'cap', x1:23,y1:30, x2:22,y2:33, r:2.8, mat:L});
+    P.push({t:'cap', x1:33,y1:30, x2:34,y2:33, r:2.8, mat:L});
+    P.push({t:'ell', x:21,y:35.2, rx:3.4, ry:1.5, mat:C});
+    P.push({t:'ell', x:35,y:35.2, rx:3.4, ry:1.5, mat:C});
+  }
+  else if (type==='maw'){
+    P.push({t:'tri', a:[46,22+bob], b:[50,23+bob], c:[48,16+bob], mat:D});
+    P.push({t:'ell', x:38,y:26+bob, rx:9, ry:7, mat:B});
+    P.push({t:'ell', x:36,y:29+bob, rx:5, ry:3.5, mat:BL});
+    P.push({t:'ell', x:20,y:18+bob, rx:13, ry:12, mat:B});
+    P.push({t:'poly', pts:[[9,15+bob],[25,11+bob],[26,21+bob],[11,25+bob]], mat:M});
+    P.push({t:'tri', a:[12,14.6+bob], b:[15,14+bob], c:[13.5,18+bob], mat:F});
+    P.push({t:'tri', a:[17,13.2+bob], b:[20,12.4+bob], c:[18.5,16.6+bob], mat:F});
+    P.push({t:'tri', a:[22,12+bob], b:[25,11.2+bob], c:[23.5,15.6+bob], mat:F});
+    P.push({t:'tri', a:[13,24.4+bob], b:[16,23.6+bob], c:[14.5,20+bob], mat:F});
+    P.push({t:'tri', a:[18,23+bob], b:[21,22.2+bob], c:[19.5,18.6+bob], mat:F});
+    eye(16, 7, 2.6, E);
+    eye(24, 6, 2.6, E2);
+    P.push({t:'tri', a:[19,5+bob], b:[22,5+bob], c:[20.5,1.5+bob], mat:H});
+    P.push({t:'cap', x1:30,y1:26+bob, x2:24,y2:30+bob, r:2.2, mat:B});
+    P.push({t:'ell', x:23,y:30.5+bob, rx:2.3, ry:2.3, mat:C});
+    P.push({t:'cap', x1:32,y1:31, x2:31,y2:33, r:3, mat:L});
+    P.push({t:'cap', x1:44,y1:31, x2:45,y2:33, r:3, mat:L});
+    P.push({t:'ell', x:30,y:35.2, rx:3.8, ry:1.5, mat:C});
+    P.push({t:'ell', x:46,y:35.2, rx:3.8, ry:1.5, mat:C});
+  }
+  else if (type==='fuzz'){
+    for (let i=0;i<16;i++){
+      const a = (i/16)*TAU;
+      if (Math.sin(a) > 0.55) continue;
+      const bx = 27 + Math.cos(a)*13, by = 21 + Math.sin(a)*11;
+      const tx = 27 + Math.cos(a)*17, ty = 21 + Math.sin(a)*15;
+      const px = -Math.sin(a)*2.4, py = Math.cos(a)*2.4;
+      P.push({t:'tri', a:[bx-px, by-py+bob], b:[bx+px, by+py+bob], c:[tx, ty+bob], mat:B});
     }
+    P.push({t:'ell', x:27,y:21+bob, rx:14, ry:12, mat:B});
+    P.push({t:'ell', x:27,y:25+bob, rx:8, ry:5, mat:BL});
+    P.push({t:'cap', x1:24,y1:10+bob, x2:22,y2:5+bob, r:1.2, mat:L});
+    P.push({t:'ell', x:21.5,y:4+bob, rx:2.2, ry:2.2, mat:G});
+    P.push({t:'cap', x1:31,y1:10+bob, x2:33,y2:5+bob, r:1.2, mat:L});
+    P.push({t:'ell', x:33.5,y:4+bob, rx:2.2, ry:2.2, mat:G});
+    eye(16, 17, 3, E);
+    eye(22, 13.5, 2.4, E2);
+    eye(20, 23, 2.6, E);
+    eye(28, 17, 3.2, E2);
+    eye(34, 22, 2.3, E);
+    P.push({t:'tri', a:[11,24+bob], b:[13.5,24+bob], c:[12.2,27.5+bob], mat:F});
+    P.push({t:'tri', a:[15,25+bob], b:[17.5,25+bob], c:[16.2,28.5+bob], mat:F});
+    P.push({t:'cap', x1:18,y1:30, x2:15,y2:34, r:1.8, mat:L});
+    P.push({t:'cap', x1:24,y1:31, x2:23,y2:34, r:1.8, mat:L});
+    P.push({t:'cap', x1:31,y1:31, x2:32,y2:34, r:1.8, mat:L});
+    P.push({t:'cap', x1:37,y1:30, x2:40,y2:34, r:1.8, mat:L});
+    P.push({t:'ell', x:14,y:35.4, rx:2.6, ry:1.3, mat:C});
+    P.push({t:'ell', x:22.5,y:35.4, rx:2.6, ry:1.3, mat:C});
+    P.push({t:'ell', x:32.5,y:35.4, rx:2.6, ry:1.3, mat:C});
+    P.push({t:'ell', x:41,y:35.4, rx:2.6, ry:1.3, mat:C});
   }
   else {
-    P.push({t:'ell', x:32,y:23+bob, rx:9,ry:6.8, mat:B});
-    P.push({t:'cap', x1:25,y1:19+bob, x2:19,y2:14+bob, r:3.8, mat:B});
-    P.push({t:'ell', x:14,y:12+bob, rx:5.2,ry:4.2, mat:B});
-    P.push({t:'tri', a:[9,10+bob], b:[9,14+bob], c:[0,13+bob], mat:B});
-    P.push({t:'tri', a:[13,8+bob], b:[20,6+bob], c:[14,11+bob], mat:D});
-    P.push({t:'ell', x:13,y:11+bob, rx:1.4,ry:1.2, mat:E});
-    P.push({t:'poly', pts:[[30,18+bob],[40,14+bob],[44,20+bob],[34,24+bob]], mat:D});
-    P.push({t:'ell', x:33,y:25+bob, rx:5.4,ry:3.4, mat:BL});
-    for (const lx of [28,36]){
-      P.push({t:'cap', x1:lx,y1:27+bob, x2:lx-0.5,y2:33, r:2.4, mat:L});
-      P.push({t:'ell', x:lx-0.5,y:34.2, rx:3.0,ry:1.5, mat:C});
-    }
+    P.push({t:'cap', x1:40,y1:27+bob, x2:50,y2:25+bob, r:4.5, mat:B});
+    P.push({t:'tri', a:[48,21+bob], b:[54,23+bob], c:[51,15+bob], mat:H});
+    P.push({t:'tri', a:[26,13+bob], b:[32,13+bob], c:[29,4+bob], mat:G});
+    P.push({t:'tri', a:[33,13.5+bob], b:[39,14+bob], c:[36,5+bob], mat:G});
+    P.push({t:'tri', a:[40,15+bob], b:[46,16+bob], c:[43,8+bob], mat:G});
+    P.push({t:'ell', x:32,y:23+bob, rx:13, ry:10, mat:B});
+    P.push({t:'ell', x:30,y:27+bob, rx:8, ry:5.5, mat:BL});
+    P.push({t:'ell', x:29,y:25+bob, rx:2.8, ry:2.8, mat:G});
+    P.push({t:'ell', x:15,y:15+bob, rx:8, ry:7, mat:B});
+    P.push({t:'cap', x1:9,y1:17+bob, x2:5,y2:18+bob, r:3.4, mat:B});
+    P.push({t:'tri', a:[11,10+bob], b:[15,9+bob], c:[8,2+bob], mat:H});
+    P.push({t:'tri', a:[17,8.5+bob], b:[21,9+bob], c:[20,1.5+bob], mat:H});
+    eye(11, 14, 2, E);
+    eye(16, 13, 2, E);
+    eye(19.5, 17, 1.6, E2);
+    P.push({t:'tri', a:[5,20+bob], b:[7.5,20+bob], c:[6.2,23.5+bob], mat:F});
+    P.push({t:'tri', a:[9,20.5+bob], b:[11.5,20.5+bob], c:[10.2,24+bob], mat:F});
+    P.push({t:'cap', x1:22,y1:22+bob, x2:16,y2:26+bob, r:2.4, mat:B});
+    P.push({t:'ell', x:15,y:26.5+bob, rx:2.6, ry:2.6, mat:C});
+    P.push({t:'cap', x1:26,y1:30, x2:25,y2:33, r:3.6, mat:L});
+    P.push({t:'cap', x1:38,y1:30, x2:39,y2:33, r:3.6, mat:L});
+    P.push({t:'ell', x:23.5,y:35.3, rx:4.4, ry:1.5, mat:C});
+    P.push({t:'ell', x:40,y:35.3, rx:4.4, ry:1.5, mat:C});
   }
   return P;
 }
 
-function dinoSprite(type, palIdx, frame){
+function monsterSprite(type, palIdx, frame){
   const pal = PALETTES[palIdx % PALETTES.length];
   const ramps = {
     body: ramp4(pal.body),
     leg:  ramp4(pal.dark),
+    dark: ramp4(pal.dark),
     belly:ramp4(pal.belly),
+    spot: ramp4(pal.light),
     claw: ['#8f8368','#cbbfa2','#efe6d0','#ffffff'],
     horn: ['#7a6a4a','#b8a882','#e4d8bc','#fdf6e6'],
+    fang: ['#9aa3ad','#dfe6ee','#ffffff','#ffffff'],
     eye:  ['#6b5a00','#a88f00','#ffe23d','#fff8c4'],
-    dark: ramp4(pal.dark)
+    eye2: ['#5a0a3a','#c2187a','#ff5cc8','#ffd0f0'],
+    glow: ['#0a4a5a','#12a5c4','#5cf0ff','#d8fdff'],
+    pupil:['#10151c','#10151c','#18202b','#222c3a'],
+    mouth:['#3a0d18','#5d1a26','#7a2432','#8f2c3c']
   };
-  return bakeSprite('dino:'+type+':'+palIdx+':'+frame, DINO_W, DINO_H, dinoParts(type, frame), ramps, {outline:'#10171f'});
+  return bakeSprite('mon:'+type+':'+palIdx+':'+frame, MON_W, MON_H, monsterParts(type, frame), ramps, {outline:'#10171f'});
 }
 
 
@@ -2020,7 +2148,7 @@ function computeLayout(){
   L.ultraS = Math.max(2.2, spriteTargetH / ULTRA_H);
   L.ultra = { x: W * (LANDSCAPE ? 0.19 : 0.23), y: L.groundY };
   L.monsterR = Math.min(S * (LANDSCAPE ? 156 : 172), bh * 0.44);
-  L.monsterH = (DINO_H * (L.monsterR * 2.05 / DINO_W));
+  L.monsterH = (MON_H * (L.monsterR * 2.05 / MON_W));
   L.monsterFoot = L.optTop - Math.max(26*S, 18);
   L.monsterHome = {
     x: W * (LANDSCAPE ? 0.725 : 0.70),
@@ -2245,12 +2373,15 @@ function startRound(){
   G.question = null;
   G.options = [];
   G.beam = null;
-  const palIdx = randi(0, PALETTES.length-1);
+  // 同一关的 3 只是同一种造型，配色必须互不相同，否则三只看起来一样
+  const usedPals = (G.levelPals || []).map(p => p.palIdx);
+  const freePals = PALETTES.map((_, i) => i).filter(i => !usedPals.includes(i));
+  const palIdx = freePals.length ? freePals[randi(0, freePals.length-1)] : randi(0, PALETTES.length-1);
   const pal = PALETTES[palIdx];
   G.monster = {
     words, idx: 0, hp: 3,
     pal, palIdx, phase: rand(0,TAU),
-    type: MONSTER_TYPES[randi(0, MONSTER_TYPES.length-1)],
+    type: LEVEL_MONSTERS[(G.levelIdx || 0) % LEVEL_MONSTERS.length],
     x: W + 240, y: L.monsterHome.y,
     enterT: 0, squash: 0, knock: 0, flash: 0, white: 0, inflate: 1,
     tilt: 0, dodgeT: 0, blink: 0, blinkT: rand(1.5,4), scale: 1, hidden: false
@@ -2262,8 +2393,8 @@ function startRound(){
 }
 
 // 同一张图就是同一个答案线索：干扰项必须与题干、彼此都不重图，否则这题无法用图片判断
-function picKey(x){ return (x && x.px) ? ('px:' + x.px) : ((x.es || []).join('|')); }
-function artLen(x){ return (x && x.px) ? 0 : ((x && x.es) || []).length; }
+function picKey(x){ return (x && x.px) ? ('px:' + x.px) : (x && x.crayon) ? ('crayon:' + x.crayon) : ((x.es || []).join('|')); }
+function artLen(x){ return (x && x.px) ? 0 : (x && x.crayon) ? 1 : ((x && x.es) || []).length; }
 
 function pickDecoys(word, base, n){
   const targetKey = picKey(word);
@@ -2441,6 +2572,43 @@ function beginGameOver(){
   if (G.soundOn) Pron.say('Oh no! Try again!', 'en-US', { rate:0.86, pitch:1.1 });
 }
 
+// 本局答错过的词（0 命补救复习用），最多 6 个
+function missedThisRun(){
+  const out = [];
+  for (const k in G.stats){
+    const e = G.stats[k];
+    if (e && e.total > e.ok && e.word) out.push(e.word);
+  }
+  return out.slice(-6);
+}
+
+// 0 命不再 Game Over：先复习本局错词，再满命继续当前怪兽（保留星星/回合）
+function beginRemedy(){
+  const words = missedThisRun();
+  G.remedy = { t: 0, words, spoken: 0, nextSpeak: 0.5 };
+  G.remedyRects = [];
+  G.remedyBtn = null;
+  G.state = 'remedy';
+  G.counter = null;
+  G.counterShownX = null;
+  Pron.stop();
+}
+
+function resumeFromRemedy(){
+  G.hp = G.maxHp;
+  G.hurtT = 0;
+  G.remedy = null;
+  G.remedyRects = [];
+  G.remedyBtn = null;
+  G.state = 'play';
+  G.cooldown = 0.5;
+  // 补救复习后是真正的"再战"：全部选项重新可点，否则只剩正确答案可点，等于直接送答案
+  for (const o of G.options){
+    o.state = 'idle'; o.st = 0; o.shake = 0; o.press = 0;
+  }
+  if (G.question) speakWord(G.question.word, false);
+}
+
 function restartGame(){
   G.hp = G.maxHp;
   G.hurtT = 0;
@@ -2509,7 +2677,12 @@ function afterMonsterDefeated(starsGot){
 
 function startCheer(starsGot){
   G.state = 'cheer';
-  G.cheer = { t: 0, stars: starsGot, words: G.lastWordsRef, spoken: 0, nextSpeak: 0.45 };
+  // 复习轮：逐词朗读并高亮本只怪兽的单词卡，读完固定时长后自动前进（不依赖音频完成信号，避免卡住）
+  const words = G.lastWordsRef;
+  const c = { t: 0, stars: starsGot, words, spoken: 0, nextSpeak: 0.9 };
+  c.endT = 0.9 + words.length * 0.85 + 0.6;
+  G.cheer = c;
+  G.cheerRects = [];
   G.ultra.pose = 'victory';
   G.ultra.poseT = 0;
   if (G.soundOn) Pron.say('Great job!', 'en-US', { rate: 0.9, pitch: 1.2 });
@@ -3068,8 +3241,6 @@ function drawUltraman(){
   return { handX, handY };
 }
 
-const MONSTER_TYPES = ['trex','trike','stego','ptero'];
-
 function drawMonster(){
   const m = G.monster;
   if (!m) return;
@@ -3095,9 +3266,9 @@ function drawMonster(){
   ctx.fill();
   ctx.restore();
 
-  const pxSize = (r * 2.05) / DINO_W;
-  const spriteW = DINO_W * pxSize;
-  const spriteH = DINO_H * pxSize;
+  const pxSize = (r * 2.05) / MON_W;
+  const spriteW = MON_W * pxSize;
+  const spriteH = MON_H * pxSize;
   const frame = (Math.floor(G.t * 1.6) % 2) === 0 ? 0 : 1;
 
   const sq = clamp(m.squash, 0, 1.2);
@@ -3114,7 +3285,7 @@ function drawMonster(){
   const originX = -spriteW / 2;
   const originY = -spriteH;
 
-  const spr = dinoSprite(m.type, m.palIdx || 0, frame);
+  const spr = monsterSprite(m.type, m.palIdx || 0, frame);
   ctx.imageSmoothingEnabled = false;
   ctx.globalAlpha = 1 - (m.white || 0) * 0.85;
   ctx.drawImage(spr.canvas, Math.round(originX), Math.round(originY),
@@ -3125,12 +3296,13 @@ function drawMonster(){
   // 张嘴（怪兽反击扑咬时）
   const talking = G.state === 'counter' && G.counter;
   if (talking){
+    const mo = MONSTER_MOUTH[m.type] || [5, 14, 4.6, 1];
     const roar = Math.sin(G.t*26)*0.5 + 0.5;
-    ctx.fillStyle = '#5d2230';
+    ctx.fillStyle = mo[4] || '#5d2230';
     ctx.fillRect(
-      originX + 5.0*pxSize,
-      originY + 14.0*pxSize,
-      pxSize*4.6, pxSize*(0.4 + roar*0.5)
+      originX + mo[0]*pxSize,
+      originY + mo[1]*pxSize,
+      pxSize*mo[2], pxSize*(0.4 + roar*0.5)*mo[3]
     );
   }
 
@@ -3316,6 +3488,7 @@ function wordArtWidth(word, fontSize){
     const d = DOODLES[word.px];
     return d.gw * (fontSize / d.gh);
   }
+  if (word && word.crayon) return fontSize * 1.6;
   const icons = (word && word.es) || [];
   if (!icons.length) return fontSize * 1.14;
   ctx.font = `${fontSize}px ${EMOJI_FONT}`;
@@ -3332,8 +3505,67 @@ function drawWordArt(word, cx, cy, fontSize, maxWidth){
     drawPixelGrid(d.grid, d.gw, d.gh, cx - dw / 2, cy - (d.gh * cell) / 2, cell, d.pal);
     return dw;
   }
+  if (word && word.crayon) return drawCrayon(word.crayon, cx, cy, fontSize, maxWidth, word.metal);
   drawEmojiRun((word && word.es) || [], cx, cy, fontSize, maxWidth);
   return wordArtWidth(word, fontSize);
+}
+
+// 颜色词画成一支该颜色的蜡笔：圆形 emoji 看起来像球，而且米色/棕色、灰/银、蓝/藏青、黄/金会撞图
+function drawCrayon(color, cx, cy, size, maxWidth, metal){
+  let w = size * 1.5, h = size * 0.5;
+  if (maxWidth && w > maxWidth){ const k = maxWidth / w; w *= k; h *= k; }
+  const dark = mixHexRaw(color, '#10171f', 0.42);
+  const light = mixHexRaw(color, '#ffffff', 0.5);
+  const line = mixHexRaw(color, '#10171f', 0.68);
+  const x0 = -w / 2, y0 = -h / 2, tip = w * 0.26, r = h * 0.22;
+  const outline = () => {
+    ctx.beginPath();
+    ctx.moveTo(x0, y0 + h * 0.40);
+    ctx.lineTo(x0 + tip, y0);
+    ctx.lineTo(x0 + w - r, y0);
+    ctx.quadraticCurveTo(x0 + w, y0, x0 + w, y0 + r);
+    ctx.lineTo(x0 + w, y0 + h - r);
+    ctx.quadraticCurveTo(x0 + w, y0 + h, x0 + w - r, y0 + h);
+    ctx.lineTo(x0 + tip, y0 + h);
+    ctx.lineTo(x0, y0 + h * 0.60);
+    ctx.closePath();
+  };
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.3);
+  outline();
+  if (metal){
+    const g = ctx.createLinearGradient(0, y0, 0, y0 + h);
+    g.addColorStop(0, light);
+    g.addColorStop(0.35, color);
+    g.addColorStop(0.62, dark);
+    g.addColorStop(1, color);
+    ctx.fillStyle = g;
+  } else {
+    ctx.fillStyle = color;
+  }
+  ctx.fill();
+  ctx.save();
+  outline();
+  ctx.clip();
+  const wx = x0 + tip + w * 0.10, ww = w * 0.30;
+  ctx.fillStyle = metal ? light : mixHexRaw(color, '#ffffff', 0.62);
+  ctx.fillRect(wx, y0, ww, h);
+  ctx.fillStyle = dark;
+  ctx.fillRect(wx, y0, w * 0.018, h);
+  ctx.fillRect(wx + ww - w * 0.018, y0, w * 0.018, h);
+  ctx.fillStyle = 'rgba(16,23,31,0.22)';
+  ctx.fillRect(x0, y0 + h * 0.62, w, h * 0.38);
+  ctx.fillStyle = 'rgba(255,255,255,0.30)';
+  ctx.fillRect(x0, y0 + h * 0.08, w, h * 0.14);
+  ctx.restore();
+  outline();
+  ctx.lineWidth = Math.max(1.5, size * 0.05);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = line;
+  ctx.stroke();
+  ctx.restore();
+  return w;
 }
 
 function drawEmojiRun(icons, cx, cy, fontSize, maxWidth){
@@ -4190,22 +4422,46 @@ function drawTitle(){
 }
 
 // 打掉第 1、2 只后的原地短庆祝：不切场景，横幅 + 星星，2 秒后下一只走进来
+// 复习卡片（图 + 词），以卡片中心为原点绘制；表情与文字尺寸同时受卡片宽高约束，
+// 避免 3 行网格把卡片压扁时表情溢出压到文字上。调用方负责 translate/scale/globalAlpha。
+function drawReviewCard(w, cw, chh, active, s){
+  ctx.shadowColor = 'rgba(0,0,0,0.25)';
+  ctx.shadowBlur = 16*s; ctx.shadowOffsetY = 6*s;
+  rr(-cw/2, -chh/2, cw, chh, 16*s);
+  ctx.fillStyle = active ? '#fffbe6' : '#ffffff';
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = (active ? 6 : 3)*s;
+  ctx.strokeStyle = active ? '#ffc02e' : 'rgba(150,190,225,0.9)';
+  ctx.stroke();
+  // 关闭投影后再画表情与文字，避免硬投影把文字糊到卡片下沿
+  ctx.shadowColor = 'transparent'; ctx.shadowOffsetY = 0;
+  const artSize = Math.min(cw*0.36, chh*0.44);
+  drawWordArt(w, 0, -chh*0.17, artSize, cw*0.72);
+  ctx.font = `800 ${Math.min(cw*0.16, chh*0.22, 24*s)}px ${FONT}`;
+  ctx.fillStyle = '#22303f';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(w.w, 0, chh*0.28);
+}
+
 function drawCheer(){
   const c = G.cheer;
   if (!c) return;
   const s = S;
-  const p = easeOutBack(clamp(c.t / 0.3, 0, 1));
-  const out = c.t > 1.6 ? clamp((2.0 - c.t) / 0.4, 0, 1) : 1;
+  const out = clamp((c.endT - c.t) / 0.32, 0, 1);
+  const pop = easeOutBack(clamp(c.t / 0.3, 0, 1));
+
+  // 顶部：击破横幅（缩小上移，为下方单词卡让位）
   ctx.save();
   ctx.globalAlpha = out;
-  ctx.translate(W/2, H*0.30);
-  ctx.scale(p, p);
+  ctx.translate(W/2, H*0.18 + INSET.t);
+  ctx.scale(pop, pop);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const bw = 430*s, bh = 96*s;
+  const bw = 360*s, bh = 74*s;
   ctx.shadowColor = 'rgba(20,50,90,0.35)';
-  ctx.shadowBlur = 24*s;
-  rr(-bw/2, -bh/2, bw, bh, 26*s);
+  ctx.shadowBlur = 22*s;
+  rr(-bw/2, -bh/2, bw, bh, 22*s);
   const g = ctx.createLinearGradient(0, -bh/2, 0, bh/2);
   g.addColorStop(0, '#ffe680');
   g.addColorStop(1, '#ffbb33');
@@ -4213,13 +4469,48 @@ function drawCheer(){
   ctx.fill();
   ctx.shadowBlur = 0;
   ctx.lineWidth = 4*s; ctx.strokeStyle = '#fff8d8'; ctx.stroke();
-  ctx.font = `900 ${30*s}px ${FONT}`;
+  ctx.font = `900 ${26*s}px ${FONT}`;
   ctx.fillStyle = '#8a4a00';
-  ctx.fillText('MONSTER ' + G.round + ' DEFEATED!', 0, -14*s);
-  ctx.font = `800 ${22*s}px ${FONT}`;
-  ctx.fillStyle = '#a05c00';
-  ctx.fillText('★ × ' + c.stars, 0, 22*s);
+  ctx.fillText('MONSTER ' + G.round + ' DEFEATED!  ★ × ' + c.stars, 0, 0);
   ctx.restore();
+
+  // 复习提示
+  ctx.save();
+  ctx.globalAlpha = out * clamp((c.t - 0.35) / 0.3, 0, 1);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = `900 ${20*s}px ${FONT}`;
+  ctx.lineWidth = 5*s; ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+  ctx.strokeText('REVIEW', W/2, H*0.34 + INSET.t);
+  ctx.fillStyle = '#1d4f9c';
+  ctx.fillText('REVIEW', W/2, H*0.34 + INSET.t);
+  ctx.restore();
+
+  // 单词卡：图 + 词，逐个朗读时高亮当前卡；点卡片可重听
+  const words = c.words || [];
+  const cols = words.length;
+  G.cheerRects = [];
+  if (cols <= 0){ ctx.textAlign='left'; ctx.textBaseline='alphabetic'; return; }
+  const gap = Math.min(16*s, W*0.022);
+  const cw = Math.min(168*s, (W*0.86 - gap*(cols-1)) / cols);
+  const chh = Math.min(cw*0.98, H*0.30);
+  const gx0 = W/2 - (cw*cols + gap*(cols-1))/2;
+  const gy0 = H*0.52;
+  words.forEach((w, i) => {
+    const appear = clamp((c.t - 0.15 - i*0.1) / 0.3, 0, 1);
+    if (appear <= 0) return;
+    const active = c.spoken - 1 === i;
+    const cx = gx0 + i*(cw+gap) + cw/2;
+    const cy = gy0 + chh/2;
+    ctx.save();
+    ctx.globalAlpha = out;
+    ctx.translate(cx, cy);
+    const sc = easeOutBack(appear) * (active ? 1.08 : 1);
+    ctx.scale(sc, sc);
+    drawReviewCard(w, cw, chh, active, s);
+    ctx.restore();
+    G.cheerRects.push({ x: cx - cw/2, y: cy - chh/2, w: cw, h: chh, word: w });
+  });
+
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
 }
@@ -4297,7 +4588,7 @@ function drawClear(){
   // 本关 3 只怪兽剪影，逐一点亮
   const pals = G.levelPals || [];
   const mw = Math.min(120*s, W*0.16);
-  const mh = mw * (DINO_H / DINO_W);
+  const mh = mw * (MON_H / MON_W);
   const mx0 = W/2 - (mw*3 + 24*s*2)/2;
   for (let i = 0; i < MONSTERS_PER_LEVEL; i++){
     const appear = clamp((v.t - 0.25 - i*0.22) / 0.3, 0, 1);
@@ -4307,7 +4598,7 @@ function drawClear(){
     ctx.translate(mx0 + i*(mw + 24*s) + mw/2, headY + headSize + 26*s + mh/2);
     ctx.scale(easeOutBack(appear), easeOutBack(appear));
     if (p){
-      const spr = dinoSprite(p.type, p.palIdx, 0);
+      const spr = monsterSprite(p.type, p.palIdx, 0);
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(spr.canvas, -mw/2, -mh/2, mw, mh);
     } else {
@@ -4328,9 +4619,9 @@ function drawClear(){
   const rows = Math.ceil(n / cols);
   const gap = Math.min(14*s, W*0.02);
   const cw = Math.min(170*s, (W*0.86 - gap*(cols-1)) / cols);
-  const chh = Math.min(cw*0.86, (H*0.30) / rows);
+  const chh = Math.min(cw*0.86, (H*0.34) / rows);
   const gx0 = W/2 - (cw*cols + gap*(cols-1))/2;
-  const gy0 = H*0.52;
+  const gy0 = H*0.50;
   G.clearRects.words = [];
   words.forEach((w, i) => {
     const appear = clamp((v.t - 0.5 - i*0.1) / 0.3, 0, 1);
@@ -4341,20 +4632,7 @@ function drawClear(){
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(easeOutBack(appear), easeOutBack(appear));
-    ctx.shadowColor = 'rgba(0,0,0,0.25)';
-    ctx.shadowBlur = 16*s;
-    ctx.shadowOffsetY = 6*s;
-    rr(-cw/2, -chh/2, cw, chh, 16*s);
-    ctx.fillStyle = active ? '#fffbe6' : '#ffffff';
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.lineWidth = (active ? 5 : 3)*s;
-    ctx.strokeStyle = active ? '#ffc02e' : 'rgba(150,190,225,0.9)';
-    ctx.stroke();
-    drawWordArt(w, 0, -chh*0.16, cw*0.34, cw*0.7);
-    ctx.font = `800 ${Math.min(cw*0.17, 24*s)}px ${FONT}`;
-    ctx.fillStyle = '#22303f';
-    ctx.fillText(w.w, 0, chh*0.28);
+    drawReviewCard(w, cw, chh, active, s);
     ctx.restore();
     G.clearRects.words.push({ x: cx - cw/2, y: cy - chh/2, w: cw, h: chh, word: w });
   });
@@ -4394,6 +4672,83 @@ function drawClear(){
   ctx.fillText('LEVELS', 0, 2*s);
   ctx.restore();
   G.clearRects.levels = { x: bx1, y: by - bh/2, w: bw, h: bh };
+
+  ctx.restore();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+}
+
+function drawRemedy(){
+  const r = G.remedy;
+  if (!r) return;
+  const s = S;
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,16,30,0.55)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const headSize = fitFontSize("LET'S REVIEW", W*0.8, Math.min(40*s, W*0.058), 900);
+  const headY = H*0.15 + INSET.t;
+  ctx.font = `900 ${headSize}px ${FONT}`;
+  ctx.lineWidth = Math.max(4, headSize*0.2);
+  ctx.strokeStyle = 'rgba(20,50,90,0.6)';
+  ctx.strokeText("LET'S REVIEW", W/2, headY);
+  ctx.fillStyle = '#fff6c9';
+  ctx.fillText("LET'S REVIEW", W/2, headY);
+  ctx.font = `800 ${Math.min(19*s, W*0.028)}px ${FONT}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.fillText('Read these words, then try again!', W/2, headY + headSize*0.95);
+
+  // 本局错词卡：逐个朗读并高亮，点卡片可重听
+  const words = r.words || [];
+  const cols = Math.min(3, Math.max(1, words.length));
+  const rows = Math.max(1, Math.ceil(words.length / cols));
+  const gap = Math.min(14*s, W*0.02);
+  const cw = Math.min(160*s, (W*0.86 - gap*(cols-1)) / cols);
+  const chh = Math.min(cw*0.9, (H*0.36) / rows);
+  const gx0 = W/2 - (cw*cols + gap*(cols-1))/2;
+  const gy0 = H*0.36;
+  G.remedyRects = [];
+  words.forEach((w, i) => {
+    const appear = clamp((r.t - 0.1 - i*0.08) / 0.3, 0, 1);
+    if (appear <= 0) return;
+    const active = r.spoken - 1 === i;
+    const cx = gx0 + (i%cols)*(cw+gap) + cw/2;
+    const cy = gy0 + Math.floor(i/cols)*(chh+gap) + chh/2;
+    ctx.save();
+    ctx.translate(cx, cy);
+    const sc = easeOutBack(appear) * (active ? 1.06 : 1);
+    ctx.scale(sc, sc);
+    drawReviewCard(w, cw, chh, active, s);
+    ctx.restore();
+    G.remedyRects.push({ x: cx - cw/2, y: cy - chh/2, w: cw, h: chh, word: w });
+  });
+
+  // CONTINUE：恢复满命，继续当前怪兽
+  const bw = Math.min(240*s, W*0.5), bh = Math.min(60*s, H*0.11);
+  const bx = W/2 - bw/2, by = H*0.80 - bh/2;
+  const ready = r.t > 0.6;
+  const pulse = 1 + Math.sin(G.t*3.4) * 0.03;
+  ctx.save();
+  ctx.globalAlpha = ready ? 1 : 0.55;
+  ctx.translate(W/2, by + bh/2);
+  ctx.scale(pulse, pulse);
+  ctx.shadowColor = 'rgba(90,210,140,0.6)';
+  ctx.shadowBlur = 22*s;
+  rr(-bw/2, -bh/2, bw, bh, bh/2);
+  const g = ctx.createLinearGradient(0, -bh/2, 0, bh/2);
+  g.addColorStop(0, '#7fe3a0');
+  g.addColorStop(1, '#35b56a');
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = 4*s; ctx.strokeStyle = '#f2fff6'; ctx.stroke();
+  ctx.font = `900 ${Math.min(24*s, bh*0.4)}px ${FONT}`;
+  ctx.fillStyle = '#0d4a26';
+  ctx.fillText('CONTINUE', 0, 2*s);
+  ctx.restore();
+  G.remedyBtn = { x: bx - 10*s, y: by - 10*s, w: bw + 20*s, h: bh + 20*s };
 
   ctx.restore();
   ctx.textAlign = 'left';
@@ -4449,9 +4804,9 @@ function drawGameOver(){
 
   // 击败你的怪兽（缩小展示）
   if (G.overMonster){
-    const spr = dinoSprite(G.overMonster.type, G.overMonster.palIdx, 0);
+    const spr = monsterSprite(G.overMonster.type, G.overMonster.palIdx, 0);
     const dw = Math.min(panelW * 0.42, 190*s);
-    const dh = dw * (DINO_H / DINO_W);
+    const dh = dw * (MON_H / MON_W);
     const dy = py + panelH * 0.44;
     ctx.save();
     ctx.imageSmoothingEnabled = false;
@@ -4576,7 +4931,7 @@ function drawTeacher(){
     ctx.font = `${20*s}px ${EMOJI_FONT}`;
     ctx.textAlign = 'left';
     ctx.fillStyle = '#22303f';
-    if (e.word.px){ drawWordArt(e.word, px + 40*s, y, 20*s, 30*s); }
+    if (e.word.px || e.word.crayon){ drawWordArt(e.word, px + 40*s, y, 20*s, 30*s); }
     else ctx.fillText((e.word.es && e.word.es[0]) || '', px + 30*s, y);
     ctx.font = `800 ${17*s}px ${FONT}`;
     ctx.fillText(e.word.w, px + 62*s, y);
@@ -4737,7 +5092,7 @@ function update(dt, realDt){
       G.counter = null;
       G.counterShownX = null;
       if (G.hp <= 0){
-        beginGameOver();
+        beginRemedy();
       } else {
         G.state = 'play';
         G.cooldown = 0.5;
@@ -4798,6 +5153,18 @@ function update(dt, realDt){
       }
       break;
     }
+    case 'remedy': {
+      const r = G.remedy;
+      if (!r) break;
+      r.t += realDt;
+      if (r.spoken < r.words.length && r.t >= r.nextSpeak){
+        const w = r.words[r.spoken];
+        r.spoken++;
+        if (G.soundOn) Pron.say(w.w, 'en-US', { rate: 0.78, pitch: 1.02, cancel: false });
+        r.nextSpeak = r.t + 0.85;
+      }
+      break;
+    }
     case 'gameover': {
       G.overT = (G.overT || 0) + realDt;
       break;
@@ -4808,10 +5175,10 @@ function update(dt, realDt){
       if (c.spoken < c.words.length && c.t >= c.nextSpeak){
         const w = c.words[c.spoken];
         c.spoken++;
-        c.nextSpeak = c.t + 0.55;
         if (G.soundOn) Pron.say(w.w, 'en-US', { rate: 0.78, pitch: 1.02, cancel: false });
+        c.nextSpeak = c.t + 0.85;
       }
-      if (c.t > 2.0){ G.cheer = null; startAdvance(); }
+      if (c.t >= c.endT){ G.cheer = null; G.cheerRects = []; startAdvance(); }
       break;
     }
     case 'clear': {
@@ -4902,7 +5269,7 @@ function render(){
     ctx.restore();
   }
 
-  const showBattle = G.state !== 'title' && G.state !== 'select' && G.state !== 'gameover' && G.state !== 'clear' && G.state !== 'cheer' && G.state !== 'advance';
+  const showBattle = G.state !== 'title' && G.state !== 'select' && G.state !== 'gameover' && G.state !== 'clear' && G.state !== 'cheer' && G.state !== 'advance' && G.state !== 'remedy';
   const showHud = G.state === 'play' || G.state === 'intro' || G.state === 'recover' || G.state === 'defeat' || G.state === 'counter' || G.state === 'cheer' || G.state === 'advance';
 
   if (showBattle) drawOptions();
@@ -4914,6 +5281,7 @@ function render(){
   if (G.state === 'cheer') drawCheer();
   if (G.state === 'advance') drawAdvance();
   if (G.state === 'clear') drawClear();
+  if (G.state === 'remedy') drawRemedy();
   if (G.state === 'gameover') drawGameOver();
   if (!G.teacher) drawChrome();
   if (G.teacher) drawTeacher();
@@ -4988,6 +5356,17 @@ function onPointer(x, y){
     return;
   }
 
+  if (G.state === 'remedy'){
+    const rm = G.remedy;
+    if (rm && rm.t > 0.6){
+      for (const wr of (G.remedyRects || [])){
+        if (inRect(wr)){ if (G.soundOn) Pron.say(wr.word.w, 'en-US', { rate: 0.78, pitch: 1.02 }); return; }
+      }
+      if (G.remedyBtn && inRect(G.remedyBtn)){ resumeFromRemedy(); return; }
+    }
+    return;
+  }
+
   if (G.state === 'gameover'){
     const r = L.restart;
     if (r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h){
@@ -5002,7 +5381,15 @@ function onPointer(x, y){
   }
 
   if (G.state === 'cheer'){
-    if (G.cheer && G.cheer.t > 0.4){ G.cheer.t = 2.0; }
+    const c = G.cheer;
+    if (c && c.t > 0.4){
+      for (const wr of (G.cheerRects || [])){
+        if (inRect(wr)){ if (G.soundOn) Pron.say(wr.word.w, 'en-US', { rate: 0.78, pitch: 1.02 }); return; }
+      }
+      Pron.stop();               // 空白处点击：跳过复习，进入下一只怪兽
+      G.cheer = null; G.cheerRects = [];
+      startAdvance();
+    }
     return;
   }
 
