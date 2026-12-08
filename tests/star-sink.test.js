@@ -368,8 +368,11 @@ module.exports = {
       // 第 2 只：携带 3 连击再对 2 题 → 5 连击 → 3+1=4
       X.G.round = { mode:'battle', combo:5, maxCombo:5 }; X.G.wrongTries = 0;
       assert.strictEqual(X.awardMonsterStars(), 4, '第 2 只封顶 4 星（含连击星）');
-      // 第 3 只 = Task 11 的 Boss：3 + 1 连击 + 1 Boss = 5。本分支还没有 isBoss 项，按 +5 模拟
-      X.G.stars += 5;
+      // 第 3 只 = Task 11 的 Boss：3 + 1 连击 + 1 Boss = 5。Task 11 落地 isBoss 后，
+      // 这一步从旧的 `G.stars += 5` 假记账改走**真实 Boss 结算**——星上限若漂移，这里立刻炸。
+      X.G.monster = { boss: true };
+      X.G.round = { mode:'battle', combo:5, maxCombo:5 }; X.G.wrongTries = 0;
+      assert.strictEqual(X.awardMonsterStars(), 5, 'Boss 封顶 5（3 基础 + 连击 1 + Boss 1，真实 awardMonsterStars 通路）');
       assert.strictEqual(X.G.stars, X.G.maxStars, '一关理论最大 3+4+5=12 == 星条上限：满条可达');
       X.G.state = 'play';
       const t0 = textLog.length;

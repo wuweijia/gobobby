@@ -2446,7 +2446,7 @@ function burst(x, y, color, n){
 function popMonster(){
   const m = G.monster;
   if (!m) return;
-  const x = m.x, y = L.monsterFoot - L.monsterH * 0.5;
+  const x = m.x, y = L.monsterFoot - L.monsterH * 0.5 * (m.scale || 1);   // Task 11：爆点=身体中心，随 Boss 体型上移
   AudioFX.pop();
   G.shakeMag = Math.max(G.shakeMag, 14*S);
   for (let i=0;i<26;i++){
@@ -2477,11 +2477,13 @@ function popMonster(){
 
 // 每只怪兽按本只答错次数给 1~3 星；本只历史最高连击 ≥5 再 +1 星（spec 4.6）。
 // wrongTries 是"每只"独立计数（startRound 归零），maxCombo 则跨只携带（RULING T10-1）。
+// Task 11：Boss（每关第 3 只）结算再 +1 星，封顶 5——更大更值钱、不更凶。
 // 每只封顶 3/4/5（第 1 只携带种子 0 + 3 词 → maxCombo 至多 3，吃不到连击星）→ 一关 12 星
-// = G.maxStars（RULING T10-3）。Boss 的 +1 归 Task 11。
+// = G.maxStars（RULING T10-3）。G.monster 缺席（旧调用姿势/内核旁路）退回无 Boss 星的旧语义。
 function awardMonsterStars(){
   const comboBonus = (G.round && G.round.maxCombo >= 5) ? 1 : 0;
-  const n = Math.max(1, 3 - G.wrongTries) + comboBonus;
+  const bossBonus = (G.monster && G.monster.boss) ? 1 : 0;
+  const n = Math.max(1, 3 - G.wrongTries) + comboBonus + bossBonus;
   G.stars += n;
   G.starPop = 1;
   AudioFX.chime();
@@ -2591,16 +2593,22 @@ function startGame(){
 
 function startRound(){
   const level = LEVELS[G.levelIdx] || LEVELS[0];
+  // Task 11：每关第 3 只 = Boss——4 词、hp 上限 4、体型 1.25、结算额外 +1 星（spec 4.6）。
+  // 判据用 G.roundNo（数值席位计数，afterMonsterDefeated 同源）；G.round 是 Task 3 起的
+  // runner 对象，绝不能拿来判第几只（RULING T11-2）。3–6 岁约束：更大、更值钱，但绝不更凶——
+  // 答错不额外扣血、不加计时器，惩罚语义与普通怪兽完全一致。
+  const boss = G.roundNo >= MONSTERS_PER_LEVEL;
+  const take = boss ? 4 : 3;
   // 优先复习到期词，其次新词；避免和上一关完全重复
   let queue = buildWordQueue(level, 16);
   const avoid = G.lastWords || [];
   const fresh = queue.filter(w => !avoid.includes(w.w));
-  const source = fresh.length >= 3 ? fresh : queue;
+  const source = fresh.length >= take ? fresh : queue;
 
   // 避免同一关出现「包含关系」的词（如 green 与 green frog），否则孩子会混淆
   const words = [];
   for (const w of source){
-    if (words.length >= 3) break;
+    if (words.length >= take) break;
     const clash = words.some(picked =>
       (picked.w !== w.w && (picked.w.includes(w.w) || w.w.includes(picked.w))) ||
       picKey(picked) === picKey(w)
@@ -2608,14 +2616,14 @@ function startRound(){
     if (!clash) words.push(w);
   }
   for (const w of source){
-    if (words.length >= 3) break;
+    if (words.length >= take) break;
     if (!words.includes(w)) words.push(w);
   }
   G.lastWords = words.map(w => w.w);
   G.lastWordsRef = words;
   G.levelPals = G.levelPals || [];
   for (const w of words){
-    if (G.levelWords.length >= 9) break;
+    if (G.levelWords.length >= 10) break;   // Task 11：关内回顾 9 张 → 10 张（3+3+4）
     if (!G.levelWords.some(x => x.w === w.w)) G.levelWords.push(w);
   }
   G.wrongTries = 0;
@@ -2646,12 +2654,14 @@ function startRound(){
   const palIdx = freePals.length ? freePals[randi(0, freePals.length-1)] : pool[randi(0, pool.length-1)];
   const pal = PALETTES[palIdx % PALETTES.length];
   G.monster = {
-    words, idx: 0, hp: 3,
+    // RULING T11-3：hp 与词数必须耦合。ask()/roundQuestion 没有「runner 耗尽」守卫，
+    // 池子挤不出第 4 词（小池关卡/包含关系去重）时若仍写死 4，就是杀不死的软锁 Boss。
+    words, idx: 0, hp: Math.min(take, words.length), boss,
     pal, palIdx, phase: rand(0,TAU),
     type: LEVEL_MONSTERS[(G.levelIdx || 0) % LEVEL_MONSTERS.length],
     x: W + 240, y: L.monsterHome.y,
     enterT: 0, squash: 0, knock: 0, flash: 0, white: 0, inflate: 1,
-    tilt: 0, dodgeT: 0, blink: 0, blinkT: rand(1.5,4), scale: 1, hidden: false
+    tilt: 0, dodgeT: 0, blink: 0, blinkT: rand(1.5,4), scale: boss ? 1.25 : 1, hidden: false
   };
   if (G.levelPals.length < MONSTERS_PER_LEVEL) G.levelPals.push({ type: G.monster.type, palIdx });
   G.state = 'intro';
@@ -2775,10 +2785,12 @@ function startAttack(target){
 function strikePoint(){
   const tg = G.attackTarget || { x: L.monsterHome.x, y: L.monsterHome.y };
   const m = G.monster;
-  const baseY = L.monsterFoot - (L.monsterH || L.monsterR*1.5);
+  // Task 11：命中点随体型缩放（脚底为锚，向上 55% 身位）。L.monsterH 为脏值时
+  // 旧写法会算出 undefined*0.45 = NaN，这里与兜底高度同源，一并堵住。
+  const mh = (L.monsterH || L.monsterR*1.5) * ((m && m.scale) || 1);
   return {
     x: m ? m.x : tg.x,
-    y: m ? baseY + L.monsterH*0.45 : tg.y
+    y: m ? L.monsterFoot - mh*0.55 : tg.y
   };
 }
 
@@ -2891,6 +2903,10 @@ const MINI_TIMEOUT = 6;       // 无操作兜底（秒）
 const MINI_BEAT = 1.5;        // 兜底时"自动高亮正确卡"的展示拍（纯表现节奏，不是答题时限）
 const MINI_DONE_BEAT = 0.9;   // 最后一个词解决后的反馈停留，避免结算页一闪就切走
 const MINI_QUIZ_MAX = 3;      // 判定集词数上限（= 3–6 岁选项上限，spec 4.2）
+// Task 11（RULING T11-5）：通关页最多显示 10 张回顾卡，但 mini 只判 ≤3 词（RULING T7-7）。
+// 判定集**之外**的卡只陪读/重听、不参与判题——绘制时降到这个 alpha，让 3 张活卡成为
+// "LISTEN · TAP THE WORD" 指令下唯一显眼的目标。判定集真源仍是 miniInQuiz，不开第二份名单。
+const CLEAR_INERT_ALPHA = 0.42;
 
 // 装上 mini 轮：词表按引用交给内核，只读不改（dueWords 的对象与 BANK 共享 es 数组）
 function startMini(words){
@@ -3160,10 +3176,11 @@ function showClear(){
   // 重打同一关再攒一次星是允许的；阶梯阈值按 Task 8 契约原样保留，不迁就 12 星容量（RULING T10-3）改数值。
   const res = Store.addStars(G.stars || 0);
   G.clearUnlock = res.newlyUnlocked.slice();
-  // 本关学过的词仍是 9 张回顾卡，但主动检索（spec 4.4）只考**刚打败那只**的 ≤3 个词：
-  // RULING T7-7。G.lastWordsRef 由 startRound 写入，showClear 是第 3 只被击败后调的，
-  // 此刻它正是那只怪兽的 3 个词；页面不自动跳转（只有 NEXT LEVEL / LEVELS 两个出口）。
-  const words = G.levelWords.slice(0, 9);
+  // 本关学过的词是 10 张回顾卡（Task 11：3+3+4，Boss 的第 4 词也在内），但主动检索（spec 4.4）
+  // 只考**刚打败那只**的前 ≤3 个词：RULING T7-7 + MINI_QUIZ_MAX。G.lastWordsRef 由 startRound
+  // 写入，showClear 是第 3 只（Boss）被击败后调的，此刻它正是那只的词表；
+  // 集外卡在 drawClear 以 CLEAR_INERT_ALPHA 画惰性态（RULING T11-5）。页面不自动跳转。
+  const words = G.levelWords.slice(0, 10);
   const quizWords = miniQuizWords(G.lastWordsRef && G.lastWordsRef.length ? G.lastWordsRef : words);
   G.clear = { t: 0, words, spoken: 0, quiz: startMini(quizWords) };
   G.clearRects = {};
@@ -3790,12 +3807,14 @@ function drawMonster(){
   const x = m.x + dodge + knockBack + attackShift;
   const footY = L.monsterFoot;
 
-  // 地面阴影（固定在地面，随身体横向移动）
+  // 地面阴影（固定在地面，随身体横向移动）——Task 11：Boss 的影子跟体型同倍加宽，
+  // 但只吃静态 scale，不吃 inflate/squash（打击挤压动画不该晃影子）。
+  const msc = m.scale || 1;
   ctx.save();
   ctx.globalAlpha = 0.22;
   ctx.fillStyle = '#1e3a2a';
   ctx.beginPath();
-  ctx.ellipse(x - r*0.08, footY - r*0.035, r*0.80, r*0.085, 0, 0, TAU);
+  ctx.ellipse(x - r*0.08, footY - r*0.035, r*0.80*msc, r*0.085*msc, 0, 0, TAU);
   ctx.fill();
   ctx.restore();
 
@@ -3805,7 +3824,9 @@ function drawMonster(){
   const frame = (Math.floor(G.t * 1.6) % 2) === 0 ? 0 : 1;
 
   const sq = clamp(m.squash, 0, 1.2);
-  const sc = (m.inflate || 1);
+  // RULING T11-1：m.scale（Boss 1.25）必须乘进渲染——旧写法只读 inflate，scale 是死数据，
+  // "体型更大"会在没人看得见的 canvas 上静默失效。inflate（受击/死亡挤压）语义保留原样。
+  const sc = (m.inflate || 1) * msc;
   const wob = 1 - sq*0.14;
 
   ctx.save();
@@ -5527,6 +5548,12 @@ function drawClear(){
     ctx.fillText(starTxt, W/2, starY);
   }
 
+  // 按钮行几何先钉死（RULING T11-4）：回顾网格的纵向预算从按钮顶边 (by - bh/2) 反推，
+  // cols=3 下 10 词 = 4 行，固定 H*0.34 会在矮屏（900×300 一档）压进 NEXT LEVEL / LEVELS。
+  const by = H - 62*s - INSET.b - (L.gut || 0);
+  const bw = Math.min(190*s, W*0.36), bh = 56*s;
+  const gapB = 18*s;
+
   // 本关学过的词：3 列网格，mini 主动检索（点对绿框 / 提示金边 / 兜底淡蓝，答过可再点重听）
   const words = v.words || [];
   const n = words.length;
@@ -5534,18 +5561,29 @@ function drawClear(){
   const rows = Math.ceil(n / cols);
   const gap = Math.min(14*s, W*0.02);
   const cw = Math.min(170*s, (W*0.86 - gap*(cols-1)) / cols);
-  const chh = Math.min(cw*0.86, (H*0.34) / rows);
-  const gx0 = W/2 - (cw*cols + gap*(cols-1))/2;
   const gy0 = H*0.50;
+  // RULING T11-4：可用高度 = 星线以下、按钮顶边以上再留一个 card-gap；行距在矮屏随行高
+  // 一起收缩（vgap ≤ 25% 步长），rows*chh + (rows-1)*vgap + gap 恒 ≤ 按钮顶 − gy0，
+  // 「第 4 行越压按钮」由构造排除，任何词数/视口都不许破线。
+  const budget = Math.max(0, (by - bh/2) - gap - gy0);
+  const stride = rows > 0 ? budget / rows : budget;
+  const vgap = Math.min(gap, stride * 0.25);
+  const chh = Math.max(0, Math.min(cw*0.86, stride - vgap));
+  const gx0 = W/2 - (cw*cols + gap*(cols-1))/2;
+  G.clearRects.star = { x: W/2, y: starY, w: 0, h: 0 };   // 星线锚点（测试断言网格下界用）
   drawMiniCaption(v.quiz, gy0 - chh*0.5 - 16*s, s, true);
   G.clearRects.words = [];
   words.forEach((w, i) => {
     const appear = clamp((v.t - 0.5 - i*0.1) / 0.3, 0, 1);
     if (appear <= 0) return;
     const cx = gx0 + (i%cols)*(cw+gap) + cw/2;
-    const cy = gy0 + Math.floor(i/cols)*(chh+gap) + chh/2;
+    const cy = gy0 + Math.floor(i/cols)*(chh+vgap) + chh/2;
     const flag = miniFlag(v.quiz, w);
+    // RULING T11-5：不在判定集（miniInQuiz，唯一真源）的回顾卡画成惰性态——
+    // 点它仍是重听（onPointer 语义不变），但视觉上明确"这不是要点的目标"。零新美术。
+    const inert = !miniInQuiz(v.quiz, w);
     ctx.save();
+    if (inert) ctx.globalAlpha = CLEAR_INERT_ALPHA;
     ctx.translate(cx, cy);
     const sc = easeOutBack(appear) * ((flag === 'glow' || flag === 'ok') ? 1.06 : 1);
     ctx.scale(sc, sc);
@@ -5553,11 +5591,6 @@ function drawClear(){
     ctx.restore();
     G.clearRects.words.push({ x: cx - cw/2, y: cy - chh/2, w: cw, h: chh, word: w });
   });
-
-  // 按钮：下一关 / 回选关；不自动跳转
-  const by = H - 62*s - INSET.b - (L.gut || 0);
-  const bw = Math.min(190*s, W*0.36), bh = 56*s;
-  const gapB = 18*s;
   const hasNext = G.levelIdx < LEVELS.length - 1;
   const bx1 = W/2 + gapB/2;
   const bx0 = W/2 - gapB/2 - bw;
@@ -6182,8 +6215,11 @@ function update(dt, realDt){
       }
       if (!G.popped && G.deathT >= 0.42){
         G.popped = true;
-        popMonster();
+        // Task 11：结算必须在 popMonster 之前——popMonster 会把 G.monster 置 null，
+        // 而 awardMonsterStars 要读 monster.boss 才发得出 Boss 的额外 +1 星。
+        // 两者只交换顺序，各自的粒子/音效/横幅语义不变。
         G.lastStars = awardMonsterStars();
+        popMonster();
         spawnConfetti(28);
       }
       if (G.popped && G.deathT >= 1.05){
@@ -6480,7 +6516,8 @@ function onPointer(x, y){
     if (inRect(T.next)){ startNextLevel(); return; }
     if (inRect(T.levels)){ exitToSelect(); return; }
     if (T.words){
-      // 9 张回顾卡都点得动，但只有判定集（刚打败那只的 ≤3 词）参与判题，其余按重听处理
+      // 10 张回顾卡都点得动，但只有判定集（刚打败那只的前 ≤3 词，RULING T7-7）参与判题，
+      // 其余按重听处理（画面上就是 RULING T11-5 的惰性卡）
       for (const wr of T.words){
         if (inRect(wr)){ miniTap(G.clear, wr.word); return; }
       }

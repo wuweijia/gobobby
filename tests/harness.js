@@ -14,8 +14,9 @@ function extractScript(html){
   return m[1];
 }
 
+// Task 11 追加 miniInQuiz/CLEAR_INERT_ALPHA（通关页判定/惰性卡的可观测真源）。
 const EXPORTS = '{G,Store,BANK,LEVELS,ALL_WORDS,PALETTES,LEVEL_MONSTERS,REVIEW_STEPS,' +
-  'wordUsable,picKey,artLen,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,optionCount,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,miniTap,miniNext,miniTick,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound}';
+  'wordUsable,picKey,artLen,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,optionCount,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,miniTap,miniNext,miniTick,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA}';
 
 function load(opts){
   opts = opts || {};
@@ -42,8 +43,16 @@ function load(opts){
   // "+N / ★ n/max" 读数与通关页的 x/maxStars 分母都只能从文字里验），所以在
   // target 上显式挂一个收集器——其余 ctx 方法仍走兜底 noop，行为不变。
   const textLog = [];
+  // globalAlpha 观测通道（Task 11 RULING T11-5）：通关页"判定集外的惰性卡以降透明度绘制"
+  // 既不在 rect 也不在 text 通道里，只有 ctx.globalAlpha 的写入序列能钉住。
+  // target 上挂透明 getter/setter：读仍返回最后写入值（真实 canvas 默认 1），
+  // 每次写入额外进 alphaLog；其余行为与旧的裸属性完全一致。
+  const alphaLog = [];
+  let _lastAlpha = 1;
   const ctxStub = new Proxy({
     canvas: null,
+    get globalAlpha(){ return _lastAlpha; },
+    set globalAlpha(v){ _lastAlpha = v; alphaLog.push(v); },
     fillText: (t) => { textLog.push(String(t)); },
     strokeText: (t) => { textLog.push(String(t)); },
     measureText: (t) => ({ width: String(t).length * 10 }),
@@ -116,7 +125,7 @@ function load(opts){
     await new Promise(r => setImmediate(r));
   }
   return {
-    X: sandbox.__X, sandbox, storeData, textLog,
+    X: sandbox.__X, sandbox, storeData, textLog, alphaLog,
     flushClock, advance, setNow:(ms)=>{now=ms;}, getNow:()=>now,
     audioLog, speechLog,
     setAudioMode:(m)=>{audioMode=m;}, setProtocol:(p)=>{sandbox.location.protocol=p;},
