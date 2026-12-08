@@ -1013,6 +1013,26 @@ const Store = {
       if (e){ seen++; if (e.stage >= 4) mastered++; if (e.due <= now) due++; }
     }
     return { total: words.length, seen, mastered, due };
+  },
+
+  // 跨全部关卡聚合"今日该复习"的词：到期 && stage<5（刚精通的 stage4 还补一次轻量复习，
+  // stage5~6 的 7/14 天长间隔视为毕业，不再占用每日池）。返回扁平对象 {...词, w, due}，按 due 升序。
+  dueWords(limit){
+    limit = limit || 12;
+    const now = Date.now();
+    const seen = new Set();
+    const out = [];
+    for (const lv of LEVELS){
+      for (const g of lv.groups){
+        for (const w of (BANK[g] || [])){
+          if (!wordUsable(w) || seen.has(w.w)) continue;
+          const e = this.data[w.w];
+          if (e && e.due <= now && e.stage < 5){ seen.add(w.w); out.push(Object.assign({ w:w.w, due:e.due }, w)); }
+        }
+      }
+    }
+    out.sort((a,b) => a.due - b.due);
+    return out.slice(0, limit);
   }
 };
 Store.load();
