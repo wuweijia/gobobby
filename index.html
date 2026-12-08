@@ -1975,10 +1975,12 @@ const Speech = (() => {
   return { say, seq, stop, unlock, supported, load, voiceInfo: () => { const e = enVoice(), z = zhVoice(); return { en: e ? e.name + ' [' + e.lang + ']' : null, zh: z ? z.name + ' [' + z.lang + ']' : null } ; } };
 })();
 
-// ===== 美式发音：优先播放预生成的 Edge TTS 音频（tools/gen-audio.py → audio/us/<slug>.mp3），
+// ===== 美式发音：优先播放预生成的 ElevenLabs 音频（tools/gen-audio.py → audio/us/<slug>.mp3），
 //       文件缺失或播放失败自动回退浏览器 SpeechSynthesis，保证离线/漏拷目录也不哑 =====
 const Pron = (() => {
   const BASE = 'audio/us/';
+  const AV = 'el2';               // 音频批次号：tools/gen-audio.py 每次重生成后自动 +1，用于击穿 PWA 缓存
+  const QS = /^https?:$/.test(location.protocol) ? '?v=' + AV : '';   // file:// 下查询串会打断本地文件查找
   const miss = {};                 // slug→true：该音频不可用，后续不再尝试
   let cur = null;
   let busy = false;                // 是否有 mp3 正在播放
@@ -1987,6 +1989,7 @@ const Pron = (() => {
   let timer = null;                // 待触发的“复读/下一条”定时器
   let chain = Promise.resolve();   // 串行播放队列：cancel:false 排队等待，避免两句同时播
   let pending = 0;                 // 当前批次尚未播完/仍在队列里的条目数
+  let cancelCur = null;            // 正在播放的结算钩子：被打断时立刻结算，避免空等兜底定时器
   function slug(t){ return String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
   function isBusy(){
     if (busy || pending > 0) return true;
@@ -2001,25 +2004,40 @@ const Pron = (() => {
     }).then(() => { if (g === gen) pending--; }, () => { if (g === gen) pending--; });
   }
   function clearTimer(){ if (timer){ clearTimeout(timer); timer = null; } }
-  function stop(){ gen++; token++; clearTimer(); chain = Promise.resolve(); pending = 0; if (cur){ try { cur.pause(); } catch(e){} cur = null; } busy = false; Speech.stop(); }
+  function stop(){
+    gen++; token++; clearTimer(); chain = Promise.resolve(); pending = 0;
+    if (cancelCur){ const c = cancelCur; cancelCur = null; c(); }   // 先结算在播的那句，避免它 5s 后被误判为“没音频”
+    if (cur){ try { cur.pause(); } catch(e){} cur = null; }
+    busy = false; Speech.stop();
+  }
   function file(text, rate){
     return new Promise(res => {
       const k = slug(text);
       if (!k || miss[k]) return res(false);
       const my = ++token;
-      const a = new Audio(BASE + k + '.mp3');
+      const a = new Audio(BASE + k + '.mp3' + QS);
       try { a.preservesPitch = a.webkitPreservesPitch = true; } catch(e){}
       if (rate) a.playbackRate = rate;
       a.volume = 1; a.preload = 'auto';
-      let done = false;
+      let done = false, wd = null;
       busy = true;
-      const finish = ok => { if (done) return; done = true; if (!ok) miss[k] = true; if (cur === a) cur = null; if (my === token) busy = false; res(ok); };
+      // 仅“文件确实不可用”（解码失败/格式不支持）才永久降级；被打断、超时、autoplay 拦截都保留下次重试
+      const finish = (ok, gone) => {
+        if (done) return; done = true;
+        if (wd) { clearTimeout(wd); wd = null; }
+        if (gone) miss[k] = true;
+        if (cur === a) cur = null;
+        if (cancelCur === cancel) cancelCur = null;
+        if (my === token) busy = false;
+        res(ok);
+      };
+      const cancel = () => finish(false);
       a.onended = () => finish(true);
-      a.onerror = () => finish(false);
-      cur = a;
+      a.onerror = () => { const c = a.error && a.error.code; finish(false, c === 3 || c === 4); };
+      cur = a; cancelCur = cancel;
       const p = a.play();
       if (p && p.catch) p.catch(() => finish(false));
-      setTimeout(() => finish(false), 5000);   // 被拦截/无响应兜底
+      wd = setTimeout(() => finish(false), 5000);   // 被拦截/无响应兜底：结算但不降级
     });
   }
   function say(text, lang, opt){
