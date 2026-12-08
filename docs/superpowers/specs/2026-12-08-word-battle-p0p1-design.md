@@ -187,7 +187,9 @@ stars→解锁，没有任何写入/读取该持久字段的消费者——§4.4
 视觉验收，超出本 harness 可验证范围，故推迟为后续任务而不是带死字段上线。后果：`v1` 键在读取时会
 按已知键拷贝，静默剥离任何本地旧档遗留的 `stickers` 字段（迁移锁见 `tests/meta.test.js`）。
 
-**来源**：每只怪兽所得星之和（含 Boss/连击加成）累加进 `meta.stars`；本关 9 星条仍按局显示。
+**来源**：每只怪兽所得星之和（含 Boss/连击加成）累加进 `meta.stars`；本关星条仍按局显示，上限 12 而非
+本稿最初的 13——连击星跨怪兽携带后第 1 只 `maxCombo` 封顶 3，吃不到 5 连击奖励，真实上限 3+4+5=12
+（RULING T10-3，唯一真源 `MAX_LEVEL_STARS`；§4.6 的 13 同步作废）。
 
 **去处（sink）**：固定阶梯解锁，温和不劝退：
 
@@ -210,6 +212,7 @@ combo >= 5 -> 本只结算额外 +1 星 + 全屏金色特效
 
 - 星数公式：`stars = clamp(3 - wrongTries, 1, 3) + (maxCombo >= 5 ? 1 : 0) + (isBoss ? 1 : 0)`。
 - HUD 星条上限改为动态 `maxStars`：普通怪每只上限 4（3 基础 +1 连击），Boss 上限 5（3+1 连击 +1 Boss），本关上限 4+4+5=13；不再硬编码 9。
+  - **终审修订（改为 12）**：上式的 13 建立在第 1 只怪兽也拿到连击星的前提上，而跨怪兽携带后第 1 只的 `maxCombo` 最多为 3，永远吃不到 5 连击星，故真实上限是 3+4+5=**12**（RULING T10-3）。实现取唯一真源 `const MAX_LEVEL_STARS = 12`，`G.maxStars` 初始化/复位与通关页分母全部引用它，脏值兜底同样落 12，`MONSTERS_PER_LEVEL*3` = 9 已退役。回归锁见 `tests/star-sink.test.js`。
 - combo 答错归零（沿用现状）。
 
 **验收**：combo=3 时 hp 减 2；combo=5 额外星生效；答错后 combo=0；HUD 星条不溢出。
@@ -245,7 +248,7 @@ combo >= 5 -> 本只结算额外 +1 星 + 全屏金色特效
 |---|---|---|
 | `ultraWordBattle.progress.v1` | 不变（seen/ok/streak/stage/due） | 旧档直接可读 |
 | `ultraWordBattle.settings.v1` | 不变（echoOn/soundOn/vibrateOn） | 旧档直接可读 |
-| `ultraWordBattle.meta.v1` | **新增**（stars/unlocks/stickers） | 缺失时默认空；不回填历史星 |
+| `ultraWordBattle.meta.v1` | **新增**（stars/unlocks） | 缺失时默认空；不回填历史星；按已知键拷贝，静默剥离终审裁掉的 `stickers` |
 
 - `Store.record(word, correct, opts)` 增加第三参 `{ advance = true }`；旧调用点行为不变。
 - Teacher's Corner 重置：同时清 progress + meta（settings 保留）。
