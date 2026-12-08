@@ -1,0 +1,120 @@
+// Node `vm`-based headless harness for the single-file game in ../index.html.
+// Loads the entire inline <script> into a sandbox with stubbed browser APIs
+// (canvas ctx via Proxy, localStorage, Audio, speechSynthesis, location,
+// requestAnimationFrame) plus a controllable fake clock, and exposes the game's
+// internals through globalThis.__X. No third-party dependencies.
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const HTML = path.join(__dirname, '..', 'index.html');
+
+function extractScript(html){
+  const m = html.match(/<script>([\s\S]*)<\/script>/);
+  if (!m) throw new Error('no <script> block found');
+  return m[1];
+}
+
+const EXPORTS = '{G,Store,BANK,LEVELS,ALL_WORDS,PALETTES,LEVEL_MONSTERS,REVIEW_STEPS,' +
+  'wordUsable,picKey,artLen,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron}';
+
+function load(opts){
+  opts = opts || {};
+  const html = fs.readFileSync(HTML, 'utf8');
+  const code = extractScript(html);
+
+  // ---- controllable clock + fake timer queue ----
+  let now = opts.startNow || 1700000000000;
+  const FakeDate = function(){ };
+  FakeDate.now = () => now;
+  const timers = []; let tid = 1; let audioMode = 'ok';
+  const audioLog = []; const speechLog = [];
+
+  // One fake scheduler shared by the sandbox's setTimeout/clearTimeout AND the
+  // Audio stub's play() callbacks. If the Audio stub used Node's global
+  // setTimeout instead, onended/onerror would fire on the real event loop and
+  // advance()/flushClock() could never flush them (the vm realm's own timers are
+  // not visible to host closures). This mirrors /tmp/pron-test.js's setTimeoutF.
+  const sched = (fn, ms) => { const id = tid++; timers.push({ id, at: now + (ms || 0), fn }); return id; };
+  const unsched = (id) => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); };
+
+  const grad = { addColorStop() {} };
+  const ctxStub = new Proxy({
+    canvas: null,
+    measureText: (t) => ({ width: String(t).length * 10 }),
+    createLinearGradient: () => grad, createRadialGradient: () => grad,
+    createImageData: (w,h) => ({ data: new Uint8ClampedArray(w*h*4) }),
+    getImageData: (x,y,w,h) => ({ data: new Uint8ClampedArray(w*h*4) }),
+  }, { get:(t,k)=> (k in t ? t[k] : () => undefined), set:(t,k,v)=>{t[k]=v;return true;} });
+
+  const storeData = {};
+  const makeEl = (id) => ({ id, width:0, height:0, getContext:()=>ctxStub,
+    getBoundingClientRect:()=>({left:0,top:0,width:1024,height:768}), addEventListener(){}, style:{} });
+  const canvasEl = makeEl('game'); ctxStub.canvas = canvasEl;
+
+  let raf = [];
+  const sandbox = {
+    console, Math, JSON, Object, Array, Set, Map, String, Number, Boolean, Error, RegExp,
+    Uint8Array, Uint8ClampedArray, isNaN, parseInt, parseFloat, Promise,
+    Date: FakeDate,
+    performance: { now: () => now },
+    document: { getElementById:(id)=> id==='game'?canvasEl:null,
+      createElement:()=>{const c=makeEl('c');c.width=100;c.height=100;return c;}, addEventListener(){} },
+    navigator: { userAgent:'test' },
+    localStorage: { getItem:k=>k in storeData?storeData[k]:null,
+      setItem:(k,v)=>{storeData[k]=String(v);}, removeItem:k=>{delete storeData[k];} },
+    // The real game Speech module gates on `'speechSynthesis' in window`. Providing
+    // it (with a recorder) is what makes Pron's browser-TTS fallback observable in
+    // speechLog — otherwise Speech stays `supported=false` and never records.
+    speechSynthesis: { speaking:false, pending:false, getVoices:()=>[],
+      speak:(u)=>{ speechLog.push(u && u.text); }, cancel(){} },
+    SpeechSynthesisUtterance: function(text){
+      this.text = String(text == null ? '' : text);
+      this.lang=''; this.rate=1; this.pitch=1; this.volume=1; this.voice=null;
+    },
+    Audio: function(src){ const self=this; this.src=src; this.volume=1; this.playbackRate=1;
+      this.preload=''; this.onended=null; this.onerror=null; this.error=null; this.paused=false;
+      audioLog.push(src);
+      this.pause=function(){ self.paused=true; };
+      this.play=function(){
+        if(audioMode==='reject'){ const e=new Error('play not allowed'); e.name='NotAllowedError'; return Promise.reject(e); }
+        if(audioMode==='missing'){ sched(()=>{ self.error={code:4}; if(self.onerror) self.onerror(); },50); return Promise.resolve(); }
+        sched(()=>{ if(!self.paused && self.onended) self.onended(); },600); return Promise.resolve();
+      };
+    },
+    requestAnimationFrame:(fn)=>{raf.push(fn);return raf.length;},
+    setTimeout: sched,
+    clearTimeout: unsched,
+    addEventListener(){}, removeEventListener(){},
+  };
+  sandbox.window = sandbox; sandbox.window.innerWidth=1024; sandbox.window.innerHeight=768;
+  sandbox.window.devicePixelRatio=2; sandbox.location={protocol:opts.protocol||'https:',href:'https://x/index.html'};
+  vm.createContext(sandbox);
+  vm.runInContext(code + '\n;globalThis.__X=' + EXPORTS + ';', sandbox, { filename:'game.js' });
+
+  function flushClock(step){
+    step = step || 1000;
+    now += step;
+    const due = timers.filter(t=>t.at<=now).sort((a,b)=>a.at-b.at);
+    for(const t of due){ const i=timers.indexOf(t); if(i>=0)timers.splice(i,1); t.fn(); }
+  }
+  // async：交替冲刷微任务 + 到期定时器，供 Promise 驱动的 Pron 用例
+  async function advance(ms){
+    const target = now + (ms || 0);
+    for (let g = 0; g < 500; g++){
+      await new Promise(r => setImmediate(r));
+      const due = timers.filter(t=>t.at<=target).sort((a,b)=>a.at-b.at);
+      if (!due.length) break;
+      for (const t of due){ const i=timers.indexOf(t); if(i>=0)timers.splice(i,1); now = Math.max(now, t.at); t.fn(); }
+    }
+    now = target;
+    await new Promise(r => setImmediate(r));
+  }
+  return {
+    X: sandbox.__X, sandbox, storeData,
+    flushClock, advance, setNow:(ms)=>{now=ms;}, getNow:()=>now,
+    audioLog, speechLog,
+    setAudioMode:(m)=>{audioMode=m;}, setProtocol:(p)=>{sandbox.location.protocol=p;},
+    reload:()=>load(opts),
+  };
+}
+module.exports = { load };
