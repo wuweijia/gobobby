@@ -2231,7 +2231,8 @@ const G = {
   dueData: null,
   dueAt: 0,
   // mini 结算页（Task 7）：cheer / clear / remedy 各自挂 quiz = { round, cur, answered, done,
-  // timeout, hint, hintT, replays, resolved }；星星/贴纸记账留给 Task 8 的 onCorrect 钩子
+  // timeout, hint, hintT, resolved }；判定集就是 quiz.round.words（≤3 词，RULING T7-7）；
+  // 星星/贴纸记账留给 Task 8/9 直接包 miniCelebrate
 };
 G.echoOn = Store.settings.echoOn !== false;
 G.soundOn = Store.settings.soundOn !== false;
@@ -2403,10 +2404,13 @@ function speakWord(word, twoTimes){
 }
 
 // 选关页复习按钮 N 的缓存：Store.dueWords(999) 会给每个到期词新建一个对象再排序，
-// 每帧跑一次代价太高（Task 6 review 提出的修补）。失效条件三条，缺一都会翻车：
-//   1) 显式刷新：relayout（进/出各状态、resize）与复习结束；
-//   2) 整表被换掉：读档 / Teacher 重置 / 测试播种（比较引用，成本为零）；
-//   3) 跨过 1 秒：due 是分钟粒度的墙钟时间，孩子挂在选关页也会"到点"。
+// 每帧跑一次代价太高（Task 6 review 提出的修补）。失效条件：
+//   1) 显式刷新 force：relayout（进/出各状态、resize）与复习结束；
+//   2) 跨过 1 秒：due 是分钟粒度的墙钟时间，孩子挂在选关页也会"到点"。
+// 代码里还留了一条 Store.data 引用比较（成本为零），但它只是给"整表被换掉"的调用方兜底——
+// 生产路径上 Store.data 只在 Store.load() 里被整体赋值，而 load 只在启动时跑一次（Teacher 面板
+// 的重置只清 G.stats，读档之后全是原地改条目），所以这条判断在生产里不会触发、起不到失效作用。
+// 也就是说 N 最长可能旧 1 秒，这是刻意的取舍（见上面每帧聚合的代价）。
 function refreshDueCount(force){
   const now = Date.now();
   if (!force && G.dueData === Store.data && now - G.dueAt < 1000) return G.dueCount;
@@ -2736,16 +2740,40 @@ function missedThisRun(){
 // Store.record(cur, false, { advance:false }) —— 只更新 seen/ok/due，不降 stage、不写 HP、
 // 不进 remedy/gameover，这正是 spec 4.4 的"点错不惩罚"。
 // 6s 无操作的兜底刻意**不**经过内核：它不是一次作答，既不能记 correct 也不能记 wrong。
+// RULING T7-7：判定集 = 内核词表 round.words，最多 3 个词（3–6 岁选项上限，也把无操作停留
+// 压到 3×(6+1.5)≈22.5s）。结算页可以显示更多回顾卡，但**集外的卡点了只重听**，绝不判题。
 const MINI_TIMEOUT = 6;       // 无操作兜底（秒）
 const MINI_BEAT = 1.5;        // 兜底时"自动高亮正确卡"的展示拍（纯表现节奏，不是答题时限）
 const MINI_DONE_BEAT = 0.9;   // 最后一个词解决后的反馈停留，避免结算页一闪就切走
+const MINI_QUIZ_MAX = 3;      // 判定集词数上限（= 3–6 岁选项上限，spec 4.2）
 
 // 装上 mini 轮：词表按引用交给内核，只读不改（dueWords 的对象与 BANK 共享 es 数组）
 function startMini(words){
   const list = words || [];
   return { round: makeRound({ words: list, mode:'mini' }), cur: list[0] || null,
-           answered: 0, done: !list.length, timeout: 0, hint: null, hintT: 0,
-           replays: 0, resolved: {} };
+           answered: 0, done: !list.length, timeout: 0, hint: null, hintT: 0, resolved: {} };
+}
+
+// 这个词在不在判定集里？唯一真源是内核的 round.words —— 显示列表可以多，考的就是这几个。
+// 点击路径与判题路径都从这里取，避免两份名单手工同步后漂移。
+function miniInQuiz(qz, wordObj){
+  return !!(qz && qz.round && qz.round.words.some(x => x.w === wordObj.w));
+}
+
+// 取判定集：最多 MINI_QUIZ_MAX 个词（返回新数组，不动原列表、更不动词的 es 数组）
+function miniQuizWords(words, n){
+  const cap = n || MINI_QUIZ_MAX;
+  return (words || []).slice(0, cap);
+}
+
+// 按"错得最多"排判定集（补救页用）：miss = 本局 total - ok，同分保持原顺序（sort 稳定）。
+// 只读内核/G.stats 的计数，不改任何词对象。
+function miniMostMissed(words, n){
+  const stats = (G.round && G.round.stats) || G.stats;
+  return (words || []).map(w => {
+    const e = stats[w.w];
+    return { w, miss: e ? Math.max(0, e.total - e.ok) : 0 };
+  }).sort((a, b) => b.miss - a.miss).slice(0, n || MINI_QUIZ_MAX).map(x => x.w);
 }
 
 // 开始答一题 = 播当前词。cancel:false 让它排在庆祝语（Great job! / Level clear!）之后，不打断播报链
@@ -2767,7 +2795,7 @@ function miniNext(state){
   if (G.soundOn) Pron.say(nx.w, 'en-US', { rate: 0.78, pitch: 1.02, cancel: false });
 }
 
-// 点对时的庆祝反馈：真正的星星/贴纸记账是 Task 8/9，这里只留 onCorrect 钩子 + 一次性表现
+// 点对时的庆祝反馈：真正的星星/贴纸记账是 Task 8/9，届时直接包这一层（唯一 hook 点）
 function miniCelebrate(){
   G.starPop = 1;
   AudioFX.chime();
@@ -2775,15 +2803,18 @@ function miniCelebrate(){
 }
 
 // 点卡片作答。state = G.cheer / G.clear / G.remedy 之一（都挂了 .quiz）
-function miniTap(state, wordObj, opts){
+function miniTap(state, wordObj){
   const qz = state && state.quiz;
   if (!qz || !wordObj) return;
-  if (qz.done || qz.resolved[wordObj.w]){   // 已答过的卡保留"点一下重听"（spec 4.4 第 4 条）
+  const target = qz.cur;
+  // 只有四种情况全否才判题：有游标、游标词还挂着（没被兜底跳过）、被点的卡自己没答过、被点的卡在
+  // 判定集里。其余一律退化为"点卡重听"（spec 4.4 第 4 条）：不打断 6s 兜底展示拍、不写 resolved、
+  // 不进 roundResult / Store.record、不计 answered。判题与否看**游标**而不是被点的卡：展示拍里
+  // 游标仍是刚被跳过的词（qz.resolved[target.w] 非空），此时任何点击都不该把它再判一次。
+  if (!target || qz.resolved[target.w] || qz.resolved[wordObj.w] || !miniInQuiz(qz, wordObj)){
     if (G.soundOn) Pron.say(wordObj.w, 'en-US', { rate: 0.78, pitch: 1.02, cancel: false });
     return;
   }
-  const target = qz.cur;
-  if (!target) return;
   const isTarget = wordObj.w === target.w;
   // 判定 + 逐词统计 + SRS 一次成型；mini 下返回的 damage 恒为 0、next.advance 恒为 false，表现层丢弃
   roundResult(qz.round, { word: target }, isTarget);
@@ -2791,16 +2822,14 @@ function miniTap(state, wordObj, opts){
     qz.resolved[target.w] = 'ok';
     qz.answered++;
     if (G.soundOn) Pron.say(target.w, 'en-US', { rate: 0.78, pitch: 1.05 });
-    if (opts && opts.onCorrect) opts.onCorrect(target);
-    else miniCelebrate();
+    miniCelebrate();
     miniNext(state);
   } else {
-    // 点错：不 retire 任何词（包括被误点的干扰卡）、游标原地不动 → 重播当前词 + 正确卡金边，
-    // 并重新给满 6s 兜底时间（不惩罚、不催）
+    // 点错（判定集内的干扰卡）：不 retire 任何词（包括被误点的卡）、游标原地不动 → 重播当前词 +
+    // 正确卡金边，并重新给满 6s 兜底时间（不惩罚、不催）
     qz.hint = target.w;
     qz.hintT = 0;
     qz.timeout = 0;
-    qz.replays++;
     if (G.soundOn) Pron.say(target.w, 'en-US', { rate: 0.78, pitch: 1.02 });
   }
 }
@@ -2843,8 +2872,9 @@ function miniFlag(qz, w){
 // 0 命不再 Game Over：先复习本局错词，再满命继续当前怪兽（保留星星/回合）
 function beginRemedy(){
   const words = missedThisRun();
-  // 补救复习同样改主动检索（spec 4.4）；CONTINUE 按钮不受答完与否限制，保底可退出
-  G.remedy = { t: 0, words, spoken: 0, nextSpeak: 0.5, quiz: startMini(words) };
+  // 补救复习同样改主动检索（spec 4.4）；CONTINUE 按钮不受答完与否限制，保底可退出。
+  // RULING T7-7：卡片仍显示本局全部错词（≤6），但判定集只考错得最多的 ≤3 个（集外点击只重听）。
+  G.remedy = { t: 0, words, spoken: 0, quiz: startMini(miniMostMissed(words)) };
   G.remedyRects = [];
   G.remedyBtn = null;
   G.state = 'remedy';
@@ -2944,8 +2974,9 @@ function startCheer(starsGot){
   G.state = 'cheer';
   // 复习升级（spec 4.4）：被动逐词朗读 → mode='mini' 主动检索，播一词等一次点击。
   // 固定时长 endT 的自动前进保留为兜底：孩子一个都不点也绝不会卡在庆祝页。
+  // RULING T7-7：庆祝页的卡就是刚打败那只的 3 个词，显示集与判定集天然一致。
   const words = G.lastWordsRef;
-  const c = { t: 0, stars: starsGot, words, spoken: 0, nextSpeak: 0.9, quiz: startMini(words) };
+  const c = { t: 0, stars: starsGot, words, spoken: 0, quiz: startMini(miniQuizWords(words)) };
   c.endT = 0.9 + words.length * 0.9 + 0.6;
   G.cheer = c;
   G.cheerRects = [];
@@ -2972,9 +3003,12 @@ function startAdvance(){
 
 function showClear(){
   G.state = 'clear';
-  // 本关学过的词交给 mini 轮主动检索；页面仍不自动跳转（只有 NEXT LEVEL / LEVELS 两个出口）
+  // 本关学过的词仍是 9 张回顾卡，但主动检索（spec 4.4）只考**刚打败那只**的 ≤3 个词：
+  // RULING T7-7。G.lastWordsRef 由 startRound 写入，showClear 是第 3 只被击败后调的，
+  // 此刻它正是那只怪兽的 3 个词；页面不自动跳转（只有 NEXT LEVEL / LEVELS 两个出口）。
   const words = G.levelWords.slice(0, 9);
-  G.clear = { t: 0, words, spoken: 0, nextSpeak: 1.0, quiz: startMini(words) };
+  const quizWords = miniQuizWords(G.lastWordsRef && G.lastWordsRef.length ? G.lastWordsRef : words);
+  G.clear = { t: 0, words, spoken: 0, quiz: startMini(quizWords) };
   G.clearRects = {};
   G.ultra.pose = 'victory';
   G.ultra.poseT = 0;
@@ -5709,16 +5743,19 @@ function update(dt, realDt){
     case 'cheer': {
       const c = G.cheer;
       c.t += realDt;
-      // 收页：celebrate 页答完（或兜底到点）才前进；G.cheer 已换/时间未到则忽略，保证幂等
+      // 收页：mini 答完 **且** 星幅停留满 endT 才前进。end() 的门槛刻意用 endT 而不是 0.6s：
+      // 否则手快的孩子答完最后一个词只停 MINI_DONE_BEAT(0.9s) 就切页，spec 4.4 第 4 条
+      // "答对后的卡片可再点重听"的窗口等于没有。G.cheer 已换则忽略，保证幂等。
       const end = () => {
-        if (G.cheer !== c || c.t <= 0.6) return;
+        if (G.cheer !== c || c.t < c.endT) return;
         G.cheer = null; G.cheerRects = []; startAdvance();
       };
-      // mini 接管逐词朗读（播一词等一点，6s 无操作自动高亮正确卡再跳过）；答完触发 end
+      // mini 接管逐词朗读（播一词等一点，6s 无操作自动高亮正确卡再跳过）；答完尝试 end
       miniTick(c, realDt, end);
-      // 逐词朗读的进度由 miniNext 维护在 c.spoken（= 已解决词数），供下面的 endT 节奏判定
-      const allSpoken = !G.soundOn || c.spoken >= c.words.length;
-      // 原有固定时长兜底保留：mini 答完走 endT 节奏，一个都不点也被 endT + 6 硬断送走，绝不卡住
+      // 逐词朗读的进度由 miniNext 维护在 c.spoken（= 已解决词数），对照判定集长度判节奏
+      const allSpoken = !G.soundOn || c.spoken >= c.quiz.round.words.length;
+      // 两条出口共用 endT 门槛：答完要停满 endT，一个都不点也被 endT + 6 硬断送走，绝不卡住。
+      // 孩子主动点空白处（onPointer cheer 分支）不受此门槛限制，随时能跳过这一页。
       if (c.t >= c.endT + 6) end();
       else if (c.quiz.done && c.t >= c.endT && allSpoken && !Pron.isBusy()) end();
       break;
@@ -5903,7 +5940,7 @@ function onPointer(x, y){
   if (G.state === 'remedy'){
     const rm = G.remedy;
     if (rm && rm.t > 0.6){
-      // 卡片：主动检索（答过的卡退化为重听）；CONTINUE 在卡片矩形之外，永远可点（保底可退出）
+      // 卡片：主动检索（判定集外的卡与答过的卡都退化为重听）；CONTINUE 在卡片矩形之外，永远可点（保底可退出）
       for (const wr of (G.remedyRects || [])){
         if (inRect(wr)){ miniTap(rm, wr.word); return; }
       }
@@ -5934,7 +5971,7 @@ function onPointer(x, y){
   if (G.state === 'cheer'){
     const c = G.cheer;
     if (c && c.t > 0.4){
-      // 卡片：mini 作答（答过的卡按重听处理，spec 4.4 第 4 条）
+      // 卡片：mini 作答（集外的卡与答过的卡都按重听处理，spec 4.4 第 4 条 + RULING T7-7）
       for (const wr of (G.cheerRects || [])){
         if (inRect(wr)){ miniTap(c, wr.word); return; }
       }
@@ -5951,6 +5988,7 @@ function onPointer(x, y){
     if (inRect(T.next)){ startNextLevel(); return; }
     if (inRect(T.levels)){ exitToSelect(); return; }
     if (T.words){
+      // 9 张回顾卡都点得动，但只有判定集（刚打败那只的 ≤3 词）参与判题，其余按重听处理
       for (const wr of T.words){
         if (inRect(wr)){ miniTap(G.clear, wr.word); return; }
       }

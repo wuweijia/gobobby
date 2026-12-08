@@ -1,7 +1,9 @@
 // Task 7：cheer / clear / remedy 的被动重听 → mode='mini' 主动检索（spec 4.4）。
 // 用例 1/2 是对 Task 3/4 内核（record advance:false、roundResult 的 mini damage/next）的回归锁，
-// 按 brief 预期直接通过（sanctioned deviation from red-first）；3~9 覆盖本次新增的
+// 按 brief 预期直接通过（sanctioned deviation from red-first）；3~11 覆盖本次新增的
 // miniTap/miniNext/miniTick 与三页接入、HP/战斗态隔离、退出路径、帧计时兜底与渲染 smoke。
+// 12~17 是 fix round 1（RULING T7-7）新增：兜底展示拍内的点击不得误判、判定集外的卡片点击只重听、
+// 三页判定集 ≤3 词（显示集不变）、cheer 收页必须停满 endT、drawHud 贴纸星步长的布局探针。
 const assert = require('assert');
 const harness = require('./harness');
 
@@ -15,6 +17,9 @@ function miniWords(X, n){
 function seedSeen(X, getNow, ws){
   ws.forEach(w => { X.Store.data[w.w] = { seen:1, ok:1, streak:0, stage:1, due: getNow() - 1000 }; });
 }
+// 与 index.html 里 Pron 的音频文件名同源：audio/us/<slug>.mp3?<QS>
+const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+const heardSlugs = (log) => log.map(s => { const m = /\/([^/]+)\.mp3/.exec(s); return m ? m[1] : s; });
 
 module.exports = {
   name: 'mini',
@@ -144,7 +149,8 @@ module.exports = {
       assert.strictEqual(qz.done, true, '三个词全部点对');
       assert.strictEqual(qz.answered, 3);
       assert.strictEqual(c.spoken, 3, '朗读计数与已解决词数同步（endT 兜底读它）');
-      for (let i = 0; i < 80 && X.G.state === 'cheer'; i++) X.update(0.05, 0.05);
+      // RULING T7-7 之后的收页节奏：答完也要停满 endT（4.2s）才前进，所以留够帧数（7s）
+      for (let i = 0; i < 140 && X.G.state === 'cheer'; i++) X.update(0.05, 0.05);
       assert.notStrictEqual(X.G.state, 'cheer', 'mini 答完后庆祝页应自动前进');
       assert.strictEqual(X.G.state, 'advance');
       assert.strictEqual(X.G.cheer, null);
@@ -312,6 +318,227 @@ module.exports = {
       X.G.hp = 0; X.beginRemedy(); X.miniTick(X.G.remedy, 6); X.render(); finite();
       // 复习进行中（drawHud 的贴纸进度分支）
       X.G.hp = X.G.maxHp; X.startReview(); X.render(); finite();
+    }],
+
+    // ===== Task 7 fix round 1（RULING T7-7：判定集最多 3 词 + 集外点击只重听）=====
+
+    ['兜底展示拍内的点击：只重听，不判题、不打断高亮、不重复计答', () => {
+      const { X, getNow } = harness.load();
+      X.Store.data = {}; X.G.soundOn = false;
+      const ws = miniWords(X, 3); seedSeen(X, getNow, ws);
+      X.G.lastWordsRef = ws; X.G.hp = 3;
+      X.startCheer(2);
+      const c = X.G.cheer, qz = c.quiz;
+      X.miniTick(c, 6.2);                          // 第一个词 6s 兜底：skip + 1.5s 展示拍
+      assert.strictEqual(qz.resolved[ws[0].w], 'skip');
+      assert.strictEqual(qz.hintT, 1.5, '展示拍刚开始');
+      assert.strictEqual(qz.answered, 1);
+      const before = X.Store.data[ws[0].w];
+      const seen0 = before.seen, ok0 = before.ok, due0 = before.due;
+      X.miniTap(c, ws[1]);                         // 展示拍里误点另一张（此刻问的还是已跳过的 ws[0]）
+      assert.strictEqual(qz.hintT, 1.5, '点击绝不能抹掉兜底高亮展示拍（spec 4.4 第 3 条）');
+      assert.strictEqual(qz.cur, ws[0], '游标仍是展示中的词');
+      assert.strictEqual(qz.resolved[ws[1].w], undefined, '被误点的卡不判题');
+      assert.strictEqual(qz.resolved[ws[0].w], 'skip', '已跳过的词不得被改判');
+      assert.strictEqual(qz.answered, 1, '展示拍内的点击不重复计答');
+      const e = X.Store.data[ws[0].w];
+      assert.strictEqual(e.seen, seen0, '不再问这个词，就不该再写 seen');
+      assert.strictEqual(e.ok, ok0, '不再问这个词，就不该再写 ok');
+      assert.strictEqual(e.due, due0, '不再问这个词，就不该再推 due');
+      assert.strictEqual(X.Store.data[ws[1].w].seen, 1, '被误点的卡不该被记 SRS');
+      assert.strictEqual(Object.keys(qz.round.stats).length, 0, '展示拍内不得进内核逐词统计');
+      assert.strictEqual(X.G.hp, 3, '不掉血');
+      for (let i = 0; i < 16 && qz.hintT > 0; i++) X.miniTick(c, 0.1);
+      assert.strictEqual(qz.hintT, 0, '展示拍正常走完');
+      assert.strictEqual(qz.cur, ws[1], '展示拍结束后只推进一次');
+      assert.strictEqual(qz.answered, 1, '同一个词不得被兜底两次');
+      X.miniTap(c, ws[1]);                         // 推进后这个词仍可正常判题
+      assert.strictEqual(qz.resolved[ws[1].w], 'ok');
+      assert.strictEqual(X.Store.data[ws[1].w].ok, 2);
+      // 答过的卡再点 = 重听（spec 4.4 第 4 条）：绝不能把当前被问的词判成答错
+      assert.strictEqual(qz.cur, ws[2]);
+      X.miniTap(c, ws[0]);
+      assert.strictEqual(qz.resolved[ws[2].w], undefined, '重听已答的卡不得判当前词为错');
+      assert.strictEqual(qz.round.stats[ws[2].w], undefined, '重听不进当前词的内核统计');
+      assert.strictEqual(X.Store.data[ws[2].w].seen, 1, '重听不写当前词的 SRS');
+      assert.strictEqual(qz.answered, 2, '重听不计答');
+      assert.strictEqual(qz.cur, ws[2], '重听不动游标');
+    }],
+
+    ['判定集外的卡片点击：只重听被点的那张，roundResult 零副作用', async () => {
+      const h = harness.load(); const X = h.X, getNow = h.getNow;
+      X.Store.data = {}; X.G.soundOn = false;
+      const ws = miniWords(X, 6); seedSeen(X, getNow, ws);
+      X.G.levelWords = ws.slice();                 // 页面显示 6 张卡
+      X.G.lastWordsRef = ws.slice(0, 3);           // 刚打败那只的 3 个词 = 判定集
+      X.G.hp = X.G.maxHp; X.G.levelIdx = 0;
+      X.showClear();
+      const v = X.G.clear, qz = v.quiz;
+      assert.strictEqual(qz.round.words.length, 3, '判定集来自 round.words（唯一真源）');
+      X.miniTick(v, 2);
+      const timeout0 = qz.timeout;
+      const outside = ws[5];                       // 看得见、但不在判定集里
+      X.miniTap(v, outside);
+      assert.strictEqual(qz.resolved[outside.w], undefined, '集外的卡不得被标记已解决');
+      assert.strictEqual(qz.resolved[qz.cur.w], undefined, '当前待答词也不得被标记');
+      assert.strictEqual(qz.answered, 0, '集外的点击不计答');
+      assert.strictEqual(qz.cur, ws[0], '游标不动');
+      assert.strictEqual(qz.timeout, timeout0, '集外的点击不重置 6s 兜底计时');
+      assert.strictEqual(qz.hint, null, '集外的点击不该改金边提示');
+      assert.strictEqual(X.Store.data[outside.w].seen, 1, '被点的卡不写 SRS');
+      assert.strictEqual(X.Store.data[ws[0].w].seen, 1, '当前词也不写 SRS（集外点击不进内核）');
+      assert.strictEqual(Object.keys(qz.round.stats).length, 0, '集外点击不进内核逐词统计');
+      assert.strictEqual(X.G.state, 'clear');
+
+      // 集外点击的表现 = 重听被点那张（而不是当前被问的词）
+      X.G.soundOn = true;
+      X.Pron.stop(); h.audioLog.length = 0;
+      X.miniTap(v, outside);
+      await h.advance(0);
+      const slugs = heardSlugs(h.audioLog);
+      assert.ok(slugs.includes(slug(outside.w)), '集外点击应重听被点的词，实际只播了 ' + slugs.join('|'));
+      assert.ok(!slugs.includes(slug(ws[0].w)), '不该播当前被问的词');
+    }],
+
+    ['clear 判定集 = 刚打败那只的 ≤3 词，页面仍显示本关 9 张卡', () => {
+      const { X, getNow } = harness.load();
+      X.Store.data = {}; X.G.soundOn = false;
+      const ws = miniWords(X, 9); seedSeen(X, getNow, ws);
+      const last3 = ws.slice(6);                   // 刻意与显示列表的开头错开，证明判定集来自 lastWordsRef
+      X.G.levelWords = ws.slice(); X.G.lastWordsRef = last3; X.G.hp = X.G.maxHp; X.G.levelIdx = 0;
+      X.showClear();
+      const v = X.G.clear, qz = v.quiz;
+      assert.strictEqual(v.words.length, 9, '通关页仍显示本关学过的 9 个词');
+      assert.strictEqual(qz.round.words.length, 3, '判定集最多 3 词（3–6 岁选项上限 / 空转 ~22.5s 而非 ~67s）');
+      assert.strictEqual(qz.round.words.map(w => w.w).join(','), last3.map(w => w.w).join(','));
+      assert.strictEqual(qz.cur, last3[0]);
+      assert.ok(qz.round.words.length * (6 + 1.5) <= 23, '无操作最坏停留必须被词数上限压住');
+      for (let i = 0; i < 60; i++) X.update(0.05, 0.05);   // 3s：9 张卡出场，且未到 6s 兜底
+      X.render();
+      assert.strictEqual(X.G.clearRects.words.length, 9, '9 张卡片的命中矩形仍在');
+      X.miniTap(v, ws[0]);                         // 集外（显示但考不到）
+      assert.strictEqual(qz.answered, 0, '集外卡片不判题');
+      assert.strictEqual(Object.keys(qz.round.stats).length, 0);
+      assert.strictEqual(X.Store.data[ws[0].w].seen, 1);
+      X.miniTap(v, last3[0]);                      // 集内当前词
+      assert.strictEqual(qz.resolved[last3[0].w], 'ok');
+      assert.strictEqual(qz.answered, 1);
+    }],
+
+    ['remedy 判定集 = 错得最多的 ≤3 词，卡片仍显示本局全部错词', () => {
+      const { X, getNow } = harness.load();
+      X.Store.data = {}; X.G.soundOn = false;
+      const ws = miniWords(X, 5); seedSeen(X, getNow, ws);
+      X.G.round = null; X.G.stats = {};
+      const stat = [
+        { total: 2, ok: 1 },   // miss 1
+        { total: 4, ok: 1 },   // miss 3  ← 最该考
+        { total: 3, ok: 1 },   // miss 2
+        { total: 2, ok: 0 },   // miss 2（同分保持原顺序）
+        { total: 1, ok: 0 },   // miss 1
+      ];
+      ws.forEach((w, i) => { X.G.stats[w.w] = { word: w, ok: stat[i].ok, total: stat[i].total }; });
+      X.G.hp = 0; X.G.state = 'play';
+      X.beginRemedy();
+      const r = X.G.remedy, qz = r.quiz;
+      assert.strictEqual(r.words.length, 5, '补救页仍显示本局全部错词');
+      assert.strictEqual(qz.round.words.length, 3, '判定集压到 3 词（无操作最坏 ~22.5s）');
+      assert.strictEqual(qz.round.words.map(w => w.w).join(','), [ws[1].w, ws[2].w, ws[3].w].join(','),
+        '考的是错得最多的 3 个词，同分按原顺序');
+      X.miniTap(r, ws[0]);                         // 集外（卡片可见但考不到）
+      assert.strictEqual(qz.resolved[ws[0].w], undefined);
+      assert.strictEqual(qz.answered, 0);
+      assert.strictEqual(X.Store.data[ws[0].w].seen, 1, '集外点击不写 SRS');
+      assert.strictEqual(X.Store.data[ws[1].w].seen, 1, '集外点击也不写当前词');
+      X.miniTap(r, ws[1]);                         // 集内当前词
+      assert.strictEqual(qz.resolved[ws[1].w], 'ok');
+      assert.strictEqual(qz.cur, ws[2]);
+      assert.strictEqual(X.G.hp, 0, '补救页不回血不扣血');
+    }],
+
+    ['cheer 答得再快也要停满 endT：星幅停留 + 答对后重听窗口', () => {
+      const { X, getNow } = harness.load();
+      X.Store.data = {}; X.G.soundOn = false;
+      const ws = miniWords(X, 3); seedSeen(X, getNow, ws);
+      X.G.hp = 3; X.G.maxHp = 3; X.G.lastWordsRef = ws;
+      X.startCheer(2);
+      const c = X.G.cheer;
+      assert.strictEqual(c.endT, 0.9 + 3 * 0.9 + 0.6);
+      while (c.quiz.cur) X.miniTap(c, c.quiz.cur);   // 一帧内全部点对（最快通关）
+      assert.strictEqual(c.quiz.done, true);
+      for (let i = 0; i < 40; i++) X.update(0.05, 0.05);   // 2s < endT(4.2s)
+      assert.strictEqual(X.G.state, 'cheer', '答完也必须等满 endT，否则重听窗口被砍到 ~0.9s');
+      assert.strictEqual(X.G.hp, 3);
+      for (let i = 0; i < 120 && X.G.state === 'cheer'; i++) X.update(0.05, 0.05);
+      assert.strictEqual(X.G.state, 'advance', '停满 endT 后应自动前进');
+      assert.strictEqual(X.G.cheer, null);
+      // 空白点击仍是这个页面主动的出口（不受 endT 门槛影响）
+      const h2 = harness.load(); h2.X.G.soundOn = false;
+      const ws2 = miniWords(h2.X, 3); seedSeen(h2.X, h2.getNow, ws2);
+      h2.X.G.lastWordsRef = ws2; h2.X.startCheer(1);
+      for (let i = 0; i < 15; i++) h2.X.update(0.05, 0.05);   // 0.75s：过 0.4 命中门槛，远未到 endT
+      h2.X.render();
+      assert.strictEqual(h2.X.G.cheerRects.length, 3, '3 张卡片的命中矩形');
+      const wr = h2.X.G.cheerRects[0];                        // 卡片上沿之外、字幕之下的空白处
+      h2.X.onPointer(wr.x + wr.w/2, wr.y - 40);
+      assert.strictEqual(h2.X.G.state, 'advance', '空白点击必须仍能立刻跳过庆祝页');
+      assert.strictEqual(h2.X.G.cheer, null);
+    }],
+
+    ['drawHud 复习贴纸星行：极窄视口下步长被 clamp，绝不反向排到屏幕外', () => {
+      const { X, sandbox, getNow } = harness.load();
+      X.Store.data = {}; X.G.soundOn = false;
+      const ws = miniWords(X, 12); seedSeen(X, getNow, ws);   // 12 词 4 组：贴纸星行是最长的一行
+      const ctx = sandbox.document.getElementById('game').getContext('2d');
+      const ops = [];
+      for (const name of ['translate','moveTo','lineTo','arc','bezierCurveTo','quadraticCurveTo','beginPath','scale']){
+        ctx[name] = (...a) => ops.push({ name, a });
+      }
+      sandbox.window.innerWidth = 150; sandbox.window.innerHeight = 260;
+      X.resize();
+      X.startReview();
+      X.render();
+      // 贴纸星 = translate 之后紧跟 beginPath + 单个 moveTo + ≥3 lineTo（starPath），
+      // 用来和同 y 的组进度点（beginPath + arc）、卡片圆角矩形（quadraticCurveTo）区分开
+      const starX = [];
+      for (let i = 0; i < ops.length; i++){
+        if (ops[i].name !== 'translate') continue;
+        const win = [];
+        for (let j = i + 1; j < Math.min(ops.length, i + 16) && ops[j].name !== 'translate'; j++) win.push(ops[j].name);
+        if (win[0] !== 'beginPath') continue;
+        if (win.filter(x => x === 'moveTo').length !== 1 || win.indexOf('moveTo') !== 1) continue;
+        if (win.filter(x => x === 'lineTo').length < 3) continue;
+        if (win.some(x => x === 'arc' || x === 'quadraticCurveTo' || x === 'bezierCurveTo')) continue;
+        starX.push(ops[i].a[0]);
+      }
+      assert.ok(starX.length >= 3, '探针必须抓到贴纸星行（抓到 ' + starX.length + ' 个说明布局变了，本用例失去意义）');
+      assert.ok(starX.every(Number.isFinite), '贴纸星坐标必须有限');
+      for (let i = 1; i < starX.length; i++){
+        assert.ok(starX[i] >= starX[i-1], '第 ' + (i+1) + ' 颗贴纸星不得排在上一颗左边（barW/step 的 Math.max(0,…) 守卫）');
+      }
+    }],
+
+    ['cheer 判定集同样受 3 词上限：词表异常时显示与判定分离，集外只重听', () => {
+      const { X, getNow } = harness.load();
+      X.Store.data = {}; X.G.soundOn = false;
+      const ws = miniWords(X, 5); seedSeen(X, getNow, ws);
+      X.G.hp = 3; X.G.lastWordsRef = ws;            // 异常词表（正常是 3 个），上限不能依赖调用方自觉
+      X.startCheer(2);
+      const c = X.G.cheer, qz = c.quiz;
+      assert.strictEqual(c.words.length, 5, '庆祝页仍按词表显示 5 张卡');
+      assert.strictEqual(qz.round.words.length, 3, '判定集恒定 ≤3 词');
+      assert.strictEqual(qz.cur, ws[0]);
+      X.miniTap(c, ws[4]);                          // 集外的卡
+      assert.strictEqual(qz.resolved[ws[4].w], undefined);
+      assert.strictEqual(qz.resolved[ws[0].w], undefined);
+      assert.strictEqual(qz.answered, 0);
+      assert.strictEqual(X.Store.data[ws[4].w].seen, 1);
+      assert.strictEqual(X.Store.data[ws[0].w].seen, 1);
+      assert.strictEqual(Object.keys(qz.round.stats).length, 0);
+      X.miniTap(c, ws[0]);                          // 集内当前词照常判题
+      assert.strictEqual(qz.resolved[ws[0].w], 'ok');
+      assert.strictEqual(qz.answered, 1);
+      assert.strictEqual(qz.round.words.map(w => w.w).join(','), ws.slice(0, 3).map(w => w.w).join(','));
     }],
   ],
 };
