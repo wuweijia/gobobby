@@ -928,6 +928,12 @@ const APP_VERSION = 'v1.3';
 // 每个词记录：见了几次、答对几次、下次该复习的时间、当前熟练度等级(0..5)
 const PROGRESS_KEY = 'ultraWordBattle.progress.v1';
 const SETTINGS_KEY = 'ultraWordBattle.settings.v1';
+// 跨局成长档（spec 4.5）：累计星 / 已解锁 / 贴纸。刻意与 progress 分键，
+// 因为 Store.data 会被词表遍历（levelStat / dueWords / buildWordQueue）整表扫，混进非词字段就脏了。
+const META_KEY = 'ultraWordBattle.meta.v1';
+// 固定解锁阶梯（spec 4.5 的 sink 表，温和不劝退）。id 与顺序是 Task 9 收集册读取的契约，
+// 改名 / 换序 / 调阈值都会让收集册的剪影与真实解锁错位，改之前先对齐 tests/meta.test.js。
+const UNLOCK_STEPS = [[6,'pal1'],[12,'pal2'],[20,'dex1'],[30,'pal3'],[42,'dex2'],[56,'dex3']];
 
 // 复习间隔（分钟）：见过没答对=10 分钟后再来；首次答对=半小时后复现一次，之后按天拉长
 const REVIEW_STEPS = [10, 30, 1440, 2880, 5760, 10080, 20160];
@@ -935,6 +941,7 @@ const REVIEW_STEPS = [10, 30, 1440, 2880, 5760, 10080, 20160];
 const Store = {
   data: null,
   settings: null,
+  meta: { stars:0, unlocks:[], stickers:{} },   // 跨局成长档（loadMeta 会在 boot 时覆盖成存档值或默认）
 
   load(){
     try {
@@ -946,6 +953,8 @@ const Store = {
       this.settings = rawS ? JSON.parse(rawS) : {};
     } catch(e){ this.settings = {}; }
     if (!this.settings || typeof this.settings !== 'object') this.settings = {};
+    // 放在 load 末尾：任何 boot 路径都一定拿到 meta 默认值（老档没有 meta.v1 → 空档，不回填历史星）
+    this.loadMeta();
   },
 
   save(){
@@ -954,6 +963,49 @@ const Store = {
 
   saveSettings(){
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch(e){}
+  },
+
+  // 读成长档：缺档 / 坏 JSON / 形状不对（数字、布尔、字符串、数组）一律回默认，绝不抛。
+  // 刻意不从 progress 反推星数：spec 5「旧档无 meta 时默认空、不回填历史星」。
+  loadMeta(){
+    let m = null;
+    try {
+      const raw = localStorage.getItem(META_KEY);
+      m = raw ? JSON.parse(raw) : null;
+    } catch(e){ m = null; }
+    if (!m || typeof m !== 'object' || Array.isArray(m)) m = { stars:0, unlocks:[], stickers:{} };
+    // 字段级默认：stars 必须是有限数字，否则 addStars 的 += 会变成字符串拼接
+    this.meta = m;
+    this.meta.stars = (typeof m.stars === 'number' && isFinite(m.stars)) ? m.stars : 0;
+    if (!Array.isArray(m.unlocks)) this.meta.unlocks = [];
+    if (!m.stickers || typeof m.stickers !== 'object') this.meta.stickers = {};
+  },
+
+  saveMeta(){
+    try { localStorage.setItem(META_KEY, JSON.stringify(this.meta)); } catch(e){}
+  },
+
+  // 把本局/本次所得星累进跨局档，返回 { total, newlyUnlocked }。
+  // 只增不减（spec 4.5 验收）：非正数、非有限数一律当 0，不做惩罚性扣分。
+  addStars(n){
+    n = (typeof n === 'number' && isFinite(n) && n > 0) ? n : 0;
+    const before = new Set(this.meta.unlocks);   // 已解锁集合：同一 id 只可能进 newlyUnlocked 一次
+    this.meta.stars += n;
+    const newlyUnlocked = [];
+    for (const [need, id] of UNLOCK_STEPS){
+      if (this.meta.stars >= need && !before.has(id)){
+        before.add(id); this.meta.unlocks.push(id); newlyUnlocked.push(id);
+      }
+    }
+    this.saveMeta();
+    return { total: this.meta.stars, newlyUnlocked };
+  },
+
+  // 统一重置（spec 5）：清 progress + meta 并写盘；settings.v1 一个字节都不动。
+  // 视图态（G.stats / G.review / G.round / 到期数缓存）留给 Teacher 面板的接线去清。
+  resetAll(){
+    this.data = {}; this.save();
+    this.meta = { stars:0, unlocks:[], stickers:{} }; this.saveMeta();
   },
 
   entry(word){
@@ -2202,6 +2254,9 @@ const G = {
   vibrateOn: true,
   teacher: false,
   teacherRects: {},
+  // 统一重置的二次确认（RULING T8-1）：true = 已点过一次、再点同一控件才真的清档。
+  // 开/关面板都必须归零，见 setTeacherPanel。
+  teacherResetArm: false,
   lastWords: [],
   lastWordsRef: [],
   banner: null,
@@ -2958,7 +3013,7 @@ function exitToSelect(){
   G.clearRects = {};
   G.banner = null;
   G.attackQueue = null;
-  G.teacher = false;
+  setTeacherPanel(false);
   Pron.stop();
   AudioFX.whoosh();
   relayout();
@@ -5431,6 +5486,15 @@ function drawReviewDone(){
   ctx.textBaseline = 'alphabetic';
 }
 
+// Teacher 面板唯一的开/关入口：顺手把"待确认的全量重置"作废。
+// 面板是长按齿轮才会打开的家长面，但孩子也可能误长按进来，所以二次确认状态绝不能
+// 跨过一次开合存活（关面板 → 重开 → 必须重新点两次）。
+function setTeacherPanel(on){
+  G.teacher = on;
+  G.teacherResetArm = false;
+  if (on) G.teacherRects = {};
+}
+
 function drawTeacher(){
   const s = S;
   ctx.save();
@@ -5485,8 +5549,10 @@ function drawTeacher(){
 
   const entries = Object.values(G.stats).sort((a,b) => b.total - a.total);
   const listTop = py + 128*s;
-  const rowH = Math.min(40*s, (ph - 210*s) / Math.max(1, entries.length));
-  const maxRows = Math.floor((ph - 220*s) / Math.max(18, rowH));
+  // 底部现在占两行按钮（Reset all progress + 开关/Reset session），列表要给这一行让出高度，
+  // 否则最后一行词会和全量重置控件叠在一起
+  const rowH = Math.min(40*s, (ph - 256*s) / Math.max(1, entries.length));
+  const maxRows = Math.floor((ph - 266*s) / Math.max(18, rowH));
 
   if (!entries.length){
     ctx.font = `700 ${18*s}px ${FONT}`;
@@ -5566,6 +5632,35 @@ function drawTeacher(){
   ctx.fillText('Reset session', rx + rw/2, btnY);
   G.teacherRects.reset = { x: rx, y: btnY - rh/2, w: rw, h: rh };
 
+  // 统一重置（RULING T8-1）：刻意做成与 Reset session 分开的第二条控件，且必须二次确认。
+  // 第一点只把按钮自己的文案翻成 Tap again to confirm，再点同一处才真的清 progress + meta；
+  // 开/关面板都会把武装态归零（setTeacherPanel）。放在 Reset session 上方一行，两者矩形不重叠。
+  const raH = 34*s;
+  const raW = Math.min(186*s, Math.max(96*s, pw - 52*s));   // 极窄面板里不许把控件顶出屏外
+  const raX = px + pw - raW - 26*s;
+  const raY = btnY - rh/2 - 12*s - raH;      // 紧贴在 Reset session 上方一行，两者矩形不重叠
+  const armed = !!G.teacherResetArm;
+  rr(raX, raY, raW, raH, raH/2);
+  ctx.fillStyle = armed ? 'rgba(224,101,79,0.92)' : 'rgba(255,140,120,0.08)';
+  ctx.fill();
+  ctx.strokeStyle = armed ? '#c8452f' : '#ff8b7a';
+  ctx.lineWidth = 2*s;
+  ctx.stroke();
+  ctx.font = `800 ${Math.min(13*s, raW/13)}px ${FONT}`;
+  ctx.fillStyle = armed ? '#ffffff' : '#e0654f';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(armed ? 'Tap again to confirm' : 'Reset all progress', raX + raW/2, raY + raH/2);
+  // 旁边一句白话说明，免得家长把它当成"重开一局"（面板是家长面，文案要写清代价）。
+  // 宽度不够时宁可不写，也不能让说明压到按钮上或画到面板外。
+  if (pw >= 320*s){
+    ctx.font = `700 ${10.5*s}px ${FONT}`;
+    ctx.fillStyle = 'rgba(50,80,110,0.5)';
+    ctx.textAlign = 'right';
+    ctx.fillText('clears stars + review', raX - 10*s, raY + raH/2);
+  }
+  G.teacherRects.resetAll = { x: raX, y: raY, w: raW, h: raH };
+
   const cw2 = 40*s;
   const cx2 = px + pw - cw2 - 10*s, cy2 = py + 12*s;
   ctx.beginPath(); ctx.arc(cx2 + cw2/2, cy2 + cw2/2, cw2/2, 0, TAU);
@@ -5599,8 +5694,7 @@ function update(dt, realDt){
     G.gearHold.t += realDt;
     if (G.gearHold.t >= G.gearHold.need){
       G.gearHold = null;
-      G.teacher = true;
-      G.teacherRects = {};
+      setTeacherPanel(true);
       AudioFX.chime();
     }
   }
@@ -5869,13 +5963,26 @@ function onPointer(x, y){
   if (G.teacher){
     const T = G.teacherRects;
     const hit = (r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-    if (hit(T.close)) { G.teacher = false; return; }
+    if (hit(T.close)) { setTeacherPanel(false); return; }
+    // Reset session：语义与原注释一致 —— 只清本轮统计，绝不动 localStorage 里的复习进度
     if (hit(T.reset)) { G.stats = {}; return; }
+    // 统一重置（spec 5 / 246）：清 progress + meta、保留 settings，且必须两次点击
+    if (hit(T.resetAll)){
+      if (!G.teacherResetArm){ G.teacherResetArm = true; return; }   // 第一点只武装文案，不清任何东西
+      G.teacherResetArm = false;
+      Store.resetAll();
+      G.stats = {};
+      G.review = null;
+      G.round = null;                 // 进度已空，这一局没有意义
+      refreshDueCount(true);          // 不靠引用比较兜底：强制失效，地图的 REVIEW · N 立刻归零
+      exitToSelect();                 // 回地图（内部会关掉面板并 relayout，顺带再次作废武装态）
+      return;
+    }
     if (T.levels){
       for (const lvRect of T.levels){
         if (hit(lvRect)){
           G.levelIdx = lvRect.idx;
-          G.teacher = false;
+          setTeacherPanel(false);
           G.state = 'play';
           relayout();
           startRound();
