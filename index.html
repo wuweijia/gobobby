@@ -2272,21 +2272,38 @@ const Pron = (() => {
   // Task 13 预取：把"接下来要问的词"提前交给浏览器 warm —— 只 new Audio + preload，从不 play。
   // 刻意不碰 miss：miss 是"这个文件确实不可用"的永久降级表，只有 file() 里解码/格式失败
   // （MediaError code 3/4）才有资格写它。推测性预加载一旦写 miss，一次良性中断就会把好词
-  // 永久降级成浏览器 TTS —— 正是当初整批重生成 el2 要修的 bug。所以这里不挂任何回调、
-  // 不记失败、不打日志，纯 fire-and-forget；URL 复用 BASE/QS/slug 同一套真源（T13-1），
+  // 永久降级成浏览器 TTS —— 正是当初整批重生成 el2 要修的 bug。所以这里不挂任何回调/监听、
+  // 不记失败、不打日志；URL 复用 BASE/QS/slug 同一套真源（T13-1），
   // 免得第二份协议判断和 file() 静默失配（file:// 下带查询串会打断本地文件查找）。
-  // warmed 只存 slug 字符串（出题渲染会反复跑，同一文件只发一次请求），绝不留存 Audio 对象。
+  // warmed 只存 slug 字符串（出题渲染会反复跑，同一文件只发一次请求）。
+  // RULING T13-6（修订 T13-3 的"不留存 Audio 对象"）：构造出的 Audio 必须留在下面的有界 FIFO
+  // 环里。"不可达 + 仍在取数"的媒体元素能否活过 GC 不是规范保证：Blink 靠 IsReachable() 覆写
+  // （由在飞的 media-load 任务支撑）留它，但这套记账在媒体管线重构里已经变过一次；WebKit 没有
+  // 任何对应的成文保证，而 WebKit 正是本项目的主目标（iPad file://）。引擎一旦取消取数，预热就
+  // 静默变成空操作，而测试桩只记录"构造过"，整条功能会无声死掉。加上 warmed.add 只发生一次，
+  // 那次尝试是什么结果就是本会话的最终结果 —— 强引用才是这个一次性 memo 诚实的前提。
+  // 上限 4 是刻意的：按 warmed 全量留存（词库上界 ≈745 条）方向相反，iOS/Safari 对同时存活的
+  // 媒体实例有限额，而 4 × 约 5–15 KB 可忽略。淘汰最旧的那个，保留最近 4 次预热。
+  // 不要用 fetch/XHR/<link rel=preload> 代替：file:// 文档里对 file: URL 一律被拦，
+  // 开发机正常、真机空转；a.load() 也不是答案，它只是重跑构造函数已经排好的资源选择算法。
   const warmed = new Set();
+  const ring = [];
   function prefetch(text){
     try {
       if (!text) return;
       const k = slug(text);
       if (!k || warmed.has(k)) return;
-      warmed.add(k);
       const a = new Audio(BASE + k + '.mp3' + QS);
       a.preload = 'auto';
+      // M-5：登记排在构造成功之后 —— 瞬时失败（构造抛错）不再永久占位，之后还能重试一次。
+      warmed.add(k);
+      ring.push(a);
+      if (ring.length > 4) ring.shift();
     } catch(e){}
   }
+  // 只读自省（测试用，见 tests/prefetch.test.js P5/P10）：返回环里当前留存对象的 src 副本。
+  // 不写任何状态，也不给外部留引用（返回的是新数组 + 字符串）。
+  function warmRing(){ return ring.map(a => a.src); }
   function say(text, lang, opt){
     opt = opt || {};
     if (!text) return;
@@ -2335,7 +2352,7 @@ const Pron = (() => {
       next();
     }));
   }
-  return { say, echo, seq, stop, slug, isBusy, prefetch };
+  return { say, echo, seq, stop, slug, isBusy, prefetch, warmRing };
 })();
 
 const G = {
@@ -2632,9 +2649,14 @@ function speakWord(word, twoTimes){
 // round.words 在建轮时就是整只/整组的词表，round.idx 由 roundResult 在答对时 ++，问的正是新 idx。
 // 刻意不塞进 roundQuestion/roundResult —— 那是 battle/review/mini 共用且已被测试钉住的纯内核，
 // 必须保持零音频 I/O；这里只读 words/idx，不写任何内核状态。
+// M-2a：整段包 try/catch —— 预热是表现层的锦上添花，少暖一个词只影响首点手感，但在本函数里抛出会
+// 直接打断出题（reviewAsk 里本函数的调用排在 G.question/G.options 赋值之前）。评审构造不出可达的抛出
+//（三处 makeRound 只传数组或 undefined，slice(NaN,NaN) 得 []），所以这是一道廉价的边界，不是已证的 bug。
 function prefetchUpcoming(round){
   if (!round || !round.words) return;
-  round.words.slice(round.idx + 1, round.idx + 3).forEach(w => Pron.prefetch(w && w.w));
+  try {
+    round.words.slice(round.idx + 1, round.idx + 3).forEach(w => Pron.prefetch(w && w.w));
+  } catch(e){}
 }
 
 // 选关页复习按钮 N 的缓存：Store.dueWords(999) 会给每个到期词新建一个对象再排序，
@@ -3029,7 +3051,10 @@ function startMini(words){
   // 每答完一词，miniNext 立刻要读下一个词，而那份文件此刻还没被浏览器读过。通关页显示 10 张回顾卡，
   // 但集外的卡点了只重听、永不判题（RULING T7-7/T11-5），所以用唯一真源 miniInQuiz 过一遍，
   // 不给点不到的卡发请求。startMini 是 cheer/clear/remedy 三个宿主共用的构造点，且此刻词表已知。
-  list.forEach(w => { if (miniInQuiz(qz, w)) Pron.prefetch(w && w.w); });
+  // M-2b：先过 w 再进 miniInQuiz —— 后者的 x.w === wordObj.w 会先解引用 wordObj.w，空位就是当场
+  // 抛出（startMini 由 showClear/startCheer/beginRemedy 内联调用）。当前不可达：missedThisRun 与
+  // miniQuizWords 只会吐真对象，所以这是把守卫顺序写对，不是修一个已证的崩溃。
+  list.forEach(w => { if (w && miniInQuiz(qz, w)) Pron.prefetch(w.w); });
   return qz;
 }
 

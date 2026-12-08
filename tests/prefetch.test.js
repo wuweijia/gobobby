@@ -1,6 +1,10 @@
 // Task 13（perf）出题预取：Pron.prefetch 只做浏览器预热 —— new 一个 preload:'auto' 的 Audio，
 // 从不 play、从不写 miss、同一 slug 只 warm 一次（T13-3/T13-4）。出题点预热的是内核队列里
 // **接下来**的词（T13-2），孩子点下一题时文件已在缓存里，首点不再空等下载。
+// 修复轮 1（RULING T13-6）：构造出的 Audio 必须留在 IIFE 内的有界 FIFO 环（≤4）里，否则
+// WebKit 没有规范保证"不可达 + 在飞取数"的对象能活过 GC，预热会静默变成空操作；P10 钉环的
+// 上界与 FIFO，P11 钉 warmed 在构造成功后才登记（M-5），P5 钉"任何形式的监听都不挂"（M-4），
+// P12/P13 钉两个调用点的空值/异常边界（M-2b/M-2a）。
 //
 // 观测口径：tests/harness.js 的 Audio stub 在**构造时**就把 src 推进 audioLog（与 play 无关），
 // 所以"只构造、不播放"的预取对测试完全可见；而真实朗读走 Pron.say → 串行队列，它的 Audio
@@ -21,6 +25,9 @@ if (!AV) throw new Error('无法从 index.html 读取 const AV = ... 批次号')
 const mp3 = (w) => 'audio/us/' + String(w).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') + '.mp3';
 const nOf = (log, w) => log.filter(s => s === mp3(w) + '?v=' + AV).length;   // 默认协议 https（带批次号）
 const reset = (h) => { h.audioLog.length = 0; h.speechLog.length = 0; };
+// warmRing() 返回的数组在 vm realm 里构造：直接 deepStrictEqual 会连原型一起比（跨 realm 必不等），
+// 所以先 Array.from 拷成宿主数组再比。元素是字符串原语，不受 realm 影响。
+const ringOf = (P) => Array.from(P.warmRing());
 
 // 复习用例的词源：关卡词库里前 n 个可用词，种成"已到期"且 due 依次递增以保持取词顺序
 // （与 review.test.js 同一姿势，保证 Store.dueWords 的顺序可预期）
@@ -88,12 +95,19 @@ module.exports = {
 
     // P5 钉住实现本身：miss 只有 file() 的 onerror（code 3/4）能写，所以预取必须
     // 既没有回调也没有 play —— 有回调就有写 miss 的通道，有 play 就会抢正在读的那句。
-    ['P5 预取对象 preload=auto、零回调、从未 play', () => {
+    // M-4：onerror/onended === null 挡不住 addEventListener('error', …)，而裸 stub 没有
+    // addEventListener，那种变异会抛进 prefetch 的 catch 里让全部断言空过。所以 stub 必须
+    // 自己提供事件入口，再把"任何形式的监听"一次性钉死。
+    ['P5 预取对象 preload=auto、零监听（on* 与 addEventListener 都算）、从未 play', () => {
       const h = harness.load(); reset(h);
       const Real = h.sandbox.Audio, made = [];
       let plays = 0;
       h.sandbox.Audio = function(src){
         Real.call(this, src); made.push(this);
+        const self = this;
+        self.listeners = [];
+        self.addEventListener = (t) => { self.listeners.push(t); };
+        self.removeEventListener = () => {};
         const p = this.play; this.play = function(){ plays++; return p.call(this); };
       };
       h.X.Pron.prefetch('cherry');
@@ -101,9 +115,12 @@ module.exports = {
       assert.strictEqual(made.length, 1, '应只构造一个预热对象');
       const a = made[0];
       assert.strictEqual(a.preload, 'auto', '预热靠 preload=auto 让浏览器提前取文件');
-      assert.strictEqual(a.onerror, null, '预取不得挂 onerror：那是写 miss 的唯一通道');
-      assert.strictEqual(a.onended, null, '预取不该挂任何播放回调');
+      assert.deepStrictEqual(a.listeners, [], '预取不得注册任何事件监听：error/load 都是写 miss 的通道');
+      const handlers = Object.keys(a).filter(k => /^on[a-z]/.test(k) && typeof a[k] === 'function');
+      assert.deepStrictEqual(handlers, [], '预取对象上不该留下任何 on* 回调，实得 ' + handlers.join(','));
       assert.strictEqual(plays, 0, '预取绝不 play()：不能和正在朗读的词抢声道');
+      // RULING T13-6：构造成功的那一个对象必须留在环里（留不住引用 = 预热本身无法证明）
+      assert.deepStrictEqual(ringOf(h.X.Pron), [a.src], '成功构造的预热对象应被留存，且只留存这一个');
     }],
 
     // P6 URL 规则复用 Pron 内部的 QS（T13-1）：https 带批次号，file:// 必须不带查询串。
@@ -172,6 +189,81 @@ module.exports = {
       r.words.slice(1, 3).forEach(w =>
         assert.strictEqual(nOf(h.audioLog, w.w), 1, '应预热接下来的词：' + w.w));
       assert.strictEqual(nOf(h.audioLog, r.words[0].w), 0, '正在读的词由 say 负责，预取不重复');
+    }],
+
+    // P10 RULING T13-6：留存的 Audio 引用必须成环且有界。
+    // 能证：环长封顶 4、FIFO 淘汰（留的是最近 4 个）、淘汰后 warmed 仍拦住重复请求、
+    //       大量预热后模块仍可用（请求数 = 词数，一条不多一条不少）。
+    // 不能证：浏览器真的下载了字节 —— 那要真机 Network 面板（见报告 §7）。
+    ['P10 预热环有界（≤4）且按 FIFO 淘汰，淘汰后同一 slug 仍不重发', async () => {
+      const h = harness.load(); reset(h);
+      const P = h.X.Pron;
+      assert.strictEqual(typeof P.warmRing, 'function', '应提供只读自省钩子 warmRing()');
+      assert.deepStrictEqual(ringOf(P), [], '未预取时环为空');
+      const a6 = ['apple', 'banana', 'orange', 'grape', 'lemon', 'melon'];
+      a6.forEach(w => P.prefetch(w));
+      assert.deepStrictEqual(ringOf(P), a6.slice(-4).map(w => mp3(w) + '?v=' + AV),
+        '环应封顶 4 且淘汰最旧的（保留最新 4 个）');
+      const b6 = ['peach', 'plum', 'pear', 'kiwi', 'mango', 'guava'];
+      b6.forEach(w => P.prefetch(w));
+      assert.strictEqual(ringOf(P).length, 4, '再多预热也不该把环撑大（iOS 对存活媒体实例有限额）');
+      assert.deepStrictEqual(ringOf(P), b6.slice(-4).map(w => mp3(w) + '?v=' + AV));
+      a6.concat(b6).forEach(w => P.prefetch(w));   // 已被挤出环的 slug 也必须仍被 warmed 挡住
+      assert.strictEqual(h.audioLog.length, 12, '12 个词各 warm 恰好一次，重复调用零请求：' + JSON.stringify(h.audioLog));
+      a6.concat(b6).forEach(w => assert.strictEqual(nOf(h.audioLog, w), 1, '每个 slug 全程只 warm 一次：' + w));
+      // 留存不能污染朗读路径（P3 只测了 1 个词，这里测"环装满之后"）
+      P.say('apple', 'en-US', {}); await h.advance(1500);
+      assert.strictEqual(nOf(h.audioLog, 'apple'), 2, 'say 仍须自己去试 mp3：留存对象不得抢占/短路播放');
+      assert.strictEqual(h.speechLog.length, 0, '装满的环更不该让任何词降级到浏览器 TTS');
+    }],
+
+    // P11 M-5：warmed.add 必须排在构造成功之后。瞬时失败（构造抛错）若先占住 warmed，
+    // 这一整个会话都不会再试它 —— 与"预取永不永久降级"的初衷相反。
+    ['P11 构造失败不占 warmed：同一词稍后仍可重试一次，成功后仍只 warm 一次', () => {
+      const h = harness.load(); reset(h);
+      const P = h.X.Pron, Real = h.sandbox.Audio;
+      h.sandbox.Audio = function(){ throw new Error('stub: Audio 构造不可用'); };
+      P.prefetch('fig');
+      assert.strictEqual(h.audioLog.length, 0, '构造失败时不该有请求');
+      h.sandbox.Audio = Real;
+      P.prefetch('fig');
+      assert.strictEqual(nOf(h.audioLog, 'fig'), 1, '失败的预取不该永久占位：恢复后应能重试');
+      P.prefetch('fig');
+      assert.strictEqual(nOf(h.audioLog, 'fig'), 1, '成功之后仍回到 warmed 去重');
+    }],
+
+    // P12 M-2b：mini 预热循环里 miniInQuiz(qz, w) 比调用方自己的 w && w.w 守卫更早解引用。
+    // 生产不可达（missedThisRun / miniQuizWords 只吐真对象），钉的是"别在 startMini 内抛"
+    // 这个边界：startMini 由 showClear / startCheer / beginRemedy 内联调用，抛出来就是整页死。
+    ['P12 判定守卫先过空值：词表含空位时 startMini 不抛且仍预热有效词', () => {
+      const h = harness.load(); const X = h.X; reset(h);
+      const qz = X.startMini([{ w:'apple', es:['🍎'] }, null]);
+      assert.ok(qz && qz.round, 'startMini 应照常返回可用的 mini 会话');
+      assert.strictEqual(nOf(h.audioLog, 'apple'), 1, '判定集内的有效词仍应被预热');
+      assert.strictEqual(h.audioLog.length, 1, '空位不该发出任何请求：' + JSON.stringify(h.audioLog));
+    }],
+
+    // P13 M-2a：prefetchUpcoming 的 try/catch 边界。同样是合成注错（评审构造不出可达抛出：
+    // 三处 makeRound 只传数组或 undefined，slice(NaN,NaN) 得 []），钉的契约是
+    // "预取坏掉绝不能打断出题"——reviewAsk 里 prefetchUpcoming 排在 G.question 赋值之前。
+    ['P13 预取抛错被出题边界吞掉：复习题面照常渲染', () => {
+      const h = harness.load(); const X = h.X; X.Store.data = {};
+      seedDue(X, h.getNow, 6); X.G.hp = X.G.maxHp; reset(h);
+      const real = X.Pron.prefetch;
+      X.Pron.prefetch = function(){ throw new Error('stub: 预取炸了'); };
+      try {
+        X.startReview();
+        assert.strictEqual(X.G.state, 'play', '预取失败不该让出题停在半路');
+        assert.ok(X.G.question && X.G.question.word, '题面应已建好');
+        assert.ok(X.G.options.length >= 2, '选项卡应已重建：' + X.G.options.length);
+        X.G.cooldown = 0;
+        X.reviewAnswer(X.G.options.find(o => o.correct));
+        X.G.cooldown = 0;
+        X.update(0.05, 0.05);
+        assert.strictEqual(X.G.round.idx, 1, '第二次出题同样应跑完');
+        assert.ok(X.G.options.length >= 2, '第二次题面同样应渲染');
+        assert.strictEqual(h.audioLog.length, 0, '注入期间不该有任何请求');
+      } finally { X.Pron.prefetch = real; }
     }],
   ],
 };
