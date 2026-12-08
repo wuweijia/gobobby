@@ -2225,7 +2225,13 @@ const G = {
   // 今日复习（Task 6）：review = { queue, groupIdx, done, stickers, nextQ } | null
   review: null,
   reviewRect: null,        // 选关页复习按钮命中矩形（绘制时写入）
-  reviewBackRect: null     // 复习结束页 BACK 命中矩形
+  reviewBackRect: null,    // 复习结束页 BACK 命中矩形
+  // 到期数缓存（refreshDueCount）：dueCount 是显示值，dueData/dueAt 是失效判据
+  dueCount: 0,
+  dueData: null,
+  dueAt: 0,
+  // mini 结算页（Task 7）：cheer / clear / remedy 各自挂 quiz = { round, cur, answered, done,
+  // timeout, hint, hintT, replays, resolved }；星星/贴纸记账留给 Task 8 的 onCorrect 钩子
 };
 G.echoOn = Store.settings.echoOn !== false;
 G.soundOn = Store.settings.soundOn !== false;
@@ -2396,11 +2402,25 @@ function speakWord(word, twoTimes){
   }
 }
 
+// 选关页复习按钮 N 的缓存：Store.dueWords(999) 会给每个到期词新建一个对象再排序，
+// 每帧跑一次代价太高（Task 6 review 提出的修补）。失效条件三条，缺一都会翻车：
+//   1) 显式刷新：relayout（进/出各状态、resize）与复习结束；
+//   2) 整表被换掉：读档 / Teacher 重置 / 测试播种（比较引用，成本为零）；
+//   3) 跨过 1 秒：due 是分钟粒度的墙钟时间，孩子挂在选关页也会"到点"。
+function refreshDueCount(force){
+  const now = Date.now();
+  if (!force && G.dueData === Store.data && now - G.dueAt < 1000) return G.dueCount;
+  G.dueData = Store.data; G.dueAt = now;
+  G.dueCount = Store.dueWords(999).length;
+  return G.dueCount;
+}
+
 function relayout(){
   computeLayout();
   if (G.monster){ G.monster.x = L.monsterHome.x; G.monster.y = L.monsterHome.y; }
   G.ultra.x = L.ultra.x; G.ultra.y = L.ultra.y;
   for (const o of G.options) o.rect = L.options[G.options.indexOf(o)];
+  refreshDueCount(true);   // 进出状态 / 换屏：复习按钮的 N 必须立刻对齐真实到期数
 }
 
 function startGame(){
@@ -2710,21 +2730,134 @@ function missedThisRun(){
   return out.slice(-6);
 }
 
+// ===== mini quiz（spec 4.4）：cheer / clear / remedy 三个结算页共用的主动检索 =====
+// 与 review 一样复用 Round Runner 内核（mode 'mini'，spec 4.1）：判定、逐词统计、SRS 记录
+// 以及 damage=0 / advance=false 的语义只在 roundResult 里发生一次。因此点错也会走
+// Store.record(cur, false, { advance:false }) —— 只更新 seen/ok/due，不降 stage、不写 HP、
+// 不进 remedy/gameover，这正是 spec 4.4 的"点错不惩罚"。
+// 6s 无操作的兜底刻意**不**经过内核：它不是一次作答，既不能记 correct 也不能记 wrong。
+const MINI_TIMEOUT = 6;       // 无操作兜底（秒）
+const MINI_BEAT = 1.5;        // 兜底时"自动高亮正确卡"的展示拍（纯表现节奏，不是答题时限）
+const MINI_DONE_BEAT = 0.9;   // 最后一个词解决后的反馈停留，避免结算页一闪就切走
+
+// 装上 mini 轮：词表按引用交给内核，只读不改（dueWords 的对象与 BANK 共享 es 数组）
+function startMini(words){
+  const list = words || [];
+  return { round: makeRound({ words: list, mode:'mini' }), cur: list[0] || null,
+           answered: 0, done: !list.length, timeout: 0, hint: null, hintT: 0,
+           replays: 0, resolved: {} };
+}
+
+// 开始答一题 = 播当前词。cancel:false 让它排在庆祝语（Great job! / Level clear!）之后，不打断播报链
+function miniAsk(state){
+  const qz = state.quiz;
+  if (qz && qz.cur && G.soundOn) Pron.say(qz.cur.w, 'en-US', { rate: 0.78, pitch: 1.02, cancel: false });
+}
+
+// 游标推进到下一个未解决的词。state.spoken 同步为"已解决词数"，cheer 的 endT 兜底仍读它。
+// 注意：游标由 qz.resolved 扫描得出，**不是** round.idx —— idx 只在点对时 ++，同一张卡还可能被
+// 点错或重听多次，两者语义不同，刻意不统一。
+function miniNext(state){
+  const qz = state.quiz;
+  qz.timeout = 0; qz.hint = null; qz.hintT = 0;
+  const nx = qz.round.words.find(w => !qz.resolved[w.w]);
+  qz.cur = nx || null;
+  state.spoken = (state.spoken || 0) + 1;
+  if (!nx){ qz.done = true; qz.hintT = MINI_DONE_BEAT; return; }
+  if (G.soundOn) Pron.say(nx.w, 'en-US', { rate: 0.78, pitch: 1.02, cancel: false });
+}
+
+// 点对时的庆祝反馈：真正的星星/贴纸记账是 Task 8/9，这里只留 onCorrect 钩子 + 一次性表现
+function miniCelebrate(){
+  G.starPop = 1;
+  AudioFX.chime();
+  spawnConfetti(10);
+}
+
+// 点卡片作答。state = G.cheer / G.clear / G.remedy 之一（都挂了 .quiz）
+function miniTap(state, wordObj, opts){
+  const qz = state && state.quiz;
+  if (!qz || !wordObj) return;
+  if (qz.done || qz.resolved[wordObj.w]){   // 已答过的卡保留"点一下重听"（spec 4.4 第 4 条）
+    if (G.soundOn) Pron.say(wordObj.w, 'en-US', { rate: 0.78, pitch: 1.02, cancel: false });
+    return;
+  }
+  const target = qz.cur;
+  if (!target) return;
+  const isTarget = wordObj.w === target.w;
+  // 判定 + 逐词统计 + SRS 一次成型；mini 下返回的 damage 恒为 0、next.advance 恒为 false，表现层丢弃
+  roundResult(qz.round, { word: target }, isTarget);
+  if (isTarget){
+    qz.resolved[target.w] = 'ok';
+    qz.answered++;
+    if (G.soundOn) Pron.say(target.w, 'en-US', { rate: 0.78, pitch: 1.05 });
+    if (opts && opts.onCorrect) opts.onCorrect(target);
+    else miniCelebrate();
+    miniNext(state);
+  } else {
+    // 点错：不 retire 任何词（包括被误点的干扰卡）、游标原地不动 → 重播当前词 + 正确卡金边，
+    // 并重新给满 6s 兜底时间（不惩罚、不催）
+    qz.hint = target.w;
+    qz.hintT = 0;
+    qz.timeout = 0;
+    qz.replays++;
+    if (G.soundOn) Pron.say(target.w, 'en-US', { rate: 0.78, pitch: 1.02 });
+  }
+}
+
+// update 每帧调用（dt 用真实帧时长）：音频空闲后累计 6s 无操作 → 高亮正确卡，展示拍结束后跳过。
+// onDone 在整个 mini 轮真正结束时触发（带 MINI_DONE_BEAT 的反馈停留），宿主用它收页。
+function miniTick(state, dt, onDone){
+  const qz = state && state.quiz;
+  if (!qz) return;
+  if (qz.done){
+    if (qz.hintT > 0){ qz.hintT = Math.max(0, qz.hintT - dt); return; }
+    onDone && onDone();
+    return;
+  }
+  if (qz.hintT > 0){                       // 兜底展示拍：先让孩子看清正确卡在哪，再推进游标
+    qz.hintT = Math.max(0, qz.hintT - dt);
+    if (qz.hintT === 0) miniNext(state);
+  } else if (qz.cur && !Pron.isBusy()){    // 朗读空闲后才开始累计，否则 6s 会被播放时间吃掉
+    qz.timeout += dt;
+    if (qz.timeout >= MINI_TIMEOUT){
+      qz.resolved[qz.cur.w] = 'skip';      // 兜底跳过：不记 correct（所以不走 roundResult）
+      qz.answered++;
+      qz.hint = qz.cur.w;
+      qz.hintT = MINI_BEAT;
+      qz.timeout = 0;
+    }
+  }
+  if (qz.done) onDone && onDone();
+}
+
+// 卡片描边：点对=绿框；金边=提示（点错重播 / 6s 兜底自动高亮）；跳过=淡蓝已过。
+// 待答阶段刻意不给任何提示 —— 否则等于把答案圈出来，检索练习就失效了。
+function miniFlag(qz, w){
+  if (!qz) return null;
+  if (qz.hint === w.w) return 'glow';
+  const st = qz.resolved[w.w];
+  return st === 'ok' ? 'ok' : (st ? 'skip' : null);
+}
+
 // 0 命不再 Game Over：先复习本局错词，再满命继续当前怪兽（保留星星/回合）
 function beginRemedy(){
   const words = missedThisRun();
-  G.remedy = { t: 0, words, spoken: 0, nextSpeak: 0.5 };
+  // 补救复习同样改主动检索（spec 4.4）；CONTINUE 按钮不受答完与否限制，保底可退出
+  G.remedy = { t: 0, words, spoken: 0, nextSpeak: 0.5, quiz: startMini(words) };
   G.remedyRects = [];
   G.remedyBtn = null;
   G.state = 'remedy';
   G.counter = null;
   G.counterShownX = null;
   Pron.stop();
+  miniAsk(G.remedy);
 }
 
 function resumeFromRemedy(){
   G.hp = G.maxHp;
   G.hurtT = 0;
+  Pron.stop();   // mini 用 cancel:false 排队逐词：中途 CONTINUE 必须掐掉余下的复习词，否则会盖在重战的读词上
   G.remedy = null;
   G.remedyRects = [];
   G.remedyBtn = null;
@@ -2809,15 +2942,17 @@ function afterMonsterDefeated(starsGot){
 
 function startCheer(starsGot){
   G.state = 'cheer';
-  // 复习轮：逐词朗读并高亮本只怪兽的单词卡，读完固定时长后自动前进（不依赖音频完成信号，避免卡住）
+  // 复习升级（spec 4.4）：被动逐词朗读 → mode='mini' 主动检索，播一词等一次点击。
+  // 固定时长 endT 的自动前进保留为兜底：孩子一个都不点也绝不会卡在庆祝页。
   const words = G.lastWordsRef;
-  const c = { t: 0, stars: starsGot, words, spoken: 0, nextSpeak: 0.9 };
+  const c = { t: 0, stars: starsGot, words, spoken: 0, nextSpeak: 0.9, quiz: startMini(words) };
   c.endT = 0.9 + words.length * 0.9 + 0.6;
   G.cheer = c;
   G.cheerRects = [];
   G.ultra.pose = 'victory';
   G.ultra.poseT = 0;
   if (G.soundOn) Pron.say('Great job!', 'en-US', { rate: 0.9, pitch: 1.2 });
+  miniAsk(c);
 }
 
 // 前进过渡：世界横卷、区域换色，奥特曼跑向下一个区域；跑完下一只怪兽才走进来
@@ -2837,7 +2972,9 @@ function startAdvance(){
 
 function showClear(){
   G.state = 'clear';
-  G.clear = { t: 0, words: G.levelWords.slice(0, 9), spoken: 0, nextSpeak: 1.0 };
+  // 本关学过的词交给 mini 轮主动检索；页面仍不自动跳转（只有 NEXT LEVEL / LEVELS 两个出口）
+  const words = G.levelWords.slice(0, 9);
+  G.clear = { t: 0, words, spoken: 0, nextSpeak: 1.0, quiz: startMini(words) };
   G.clearRects = {};
   G.ultra.pose = 'victory';
   G.ultra.poseT = 0;
@@ -2847,6 +2984,7 @@ function showClear(){
       { text:'You did it!', lang:'en-US', rate:0.9, pitch:1.2 }
     ]);
   }
+  miniAsk(G.clear);   // 排在庆祝语之后
 }
 
 function startNextLevel(){
@@ -2885,6 +3023,8 @@ function reviewAsk(){
   G.question = { word: q.word, opts: q.opts };
   G.options = q.opts.map((o, i) => ({ data:o, correct:o.w === q.word.w, rect:L.options[i], state:'idle', st:0, shake:0, press:0 }));
   G.state = 'play'; G.cooldown = 0.25; G.qWrong = 0; G.hintGlow = 0;
+  // 同 answer()：从战斗壳切进复习时，丢掉"Level N 播报期间延后的读词"，否则首题会被重复读一遍
+  G.pendingSpeak = false;
   if (G.soundOn) speakWord(q.word, true);
 }
 
@@ -2916,6 +3056,7 @@ function finishReviewGroup(){
     rv.done = true;
     G.question = null; G.options = [];
     G.state = 'reviewDone';
+    refreshDueCount(true);   // 复习结束会顺延这些词的 due：缓存立刻跟上
     if (G.soundOn) Pron.say('Great review!', 'en-US', { rate:0.9, pitch:1.2 });
   } else startReviewGroup();
 }
@@ -3917,7 +4058,9 @@ function drawHud(){
   const leftOff = L.exit.x + L.exit.w + 8*s;
   const rightLimit = L.gear.x - 10*s;
   const barH = L.gear.h;
-  const barW = Math.min(rightLimit - leftOff - labelW, 640*s);
+  // 极窄视口下（分屏 / 横竖切换瞬间）剩余宽度可能为负：Math.max(0,…) 锁住，
+  // 否则下面的星位与进度点会按负步长反向排到屏幕外（Task 6 review 提出的表现层守卫）
+  const barW = Math.max(0, Math.min(rightLimit - leftOff - labelW, 640*s));
   const barX = leftOff + labelW + Math.max(0, (rightLimit - leftOff - labelW - barW)/2);
   const barY = L.hudTop;
   ctx.save();
@@ -3966,7 +4109,7 @@ function drawHud(){
     // 贴纸进度：总词数颗小星，已得的点亮，下一颗脉冲（最多 12 词，铺满血条区即可）
     const total = Math.max(1, rv.queue.reduce((n, g) => n + g.length, 0));
     const sx0 = hpX0 - 10*s, sx1 = barX + barW - 20*s;
-    const step = total > 1 ? (sx1 - sx0)/(total - 1) : 0;
+    const step = total > 1 ? Math.max(0, (sx1 - sx0)/(total - 1)) : 0;
     for (let i = 0; i < total; i++){
       const on = i < rv.stickers;
       const cur = i === rv.stickers;
@@ -4558,8 +4701,9 @@ function drawLevelSelect(){
     ctx.restore();
   });
 
-  // 今日复习入口：N = 跨全部关卡的到期词总数（spec 验收：按钮 N 与到期总数一致）
-  const dueN = Store.dueWords(999).length;
+  // 今日复习入口：N = 跨全部关卡的到期词总数（spec 验收：按钮 N 与到期总数一致）。
+  // 走 refreshDueCount 的缓存，不再每帧为每个到期词建对象。
+  const dueN = refreshDueCount(false);
   const rvW = Math.min(W*0.72, 320*s);
   const rvH = Math.min(54*s, H*0.08);
   const rvX = W/2 - rvW/2;
@@ -4698,16 +4842,24 @@ function drawTitle(){
 // 打掉第 1、2 只后的原地短庆祝：不切场景，横幅 + 星星，2 秒后下一只走进来
 // 复习卡片（图 + 词），以卡片中心为原点绘制；表情与文字尺寸同时受卡片宽高约束，
 // 避免 3 行网格把卡片压扁时表情溢出压到文字上。调用方负责 translate/scale/globalAlpha。
-function drawReviewCard(w, cw, chh, active, s){
+// mini = 'ok' 点对（绿框 + 勾）/ 'glow' 提示（正确卡金边）/ 'skip' 兜底跳过（淡蓝），null 为待答
+function drawReviewCard(w, cw, chh, active, s, mini){
+  const ok = mini === 'ok';
+  const glow = mini === 'glow';
   ctx.shadowColor = 'rgba(0,0,0,0.25)';
   ctx.shadowBlur = 16*s; ctx.shadowOffsetY = 6*s;
   rr(-cw/2, -chh/2, cw, chh, 16*s);
-  ctx.fillStyle = active ? '#fffbe6' : '#ffffff';
+  ctx.fillStyle = ok ? '#f0fff5' : (active || glow) ? '#fffbe6' : '#ffffff';
   ctx.fill();
   ctx.shadowBlur = 0;
-  ctx.lineWidth = (active ? 6 : 3)*s;
-  ctx.strokeStyle = active ? '#ffc02e' : 'rgba(150,190,225,0.9)';
+  ctx.lineWidth = (active || glow || ok ? 6 : 3)*s;
+  ctx.strokeStyle = ok ? '#31c46e' : (active || glow) ? '#ffc02e' : 'rgba(150,190,225,0.9)';
   ctx.stroke();
+  // 超时兜底跳过的词：淡蓝内框标出"这次没答上"，但不做负面标记（不惩罚）
+  if (mini === 'skip'){
+    ctx.lineWidth = 2.5*s; ctx.strokeStyle = '#9fd0ff';
+    rr(-cw/2 + 5*s, -chh/2 + 5*s, cw - 10*s, chh - 10*s, 12*s); ctx.stroke();
+  }
   // 关闭投影后再画表情与文字，避免硬投影把文字糊到卡片下沿
   ctx.shadowColor = 'transparent'; ctx.shadowOffsetY = 0;
   const artSize = Math.min(cw*0.36, chh*0.44);
@@ -4716,6 +4868,28 @@ function drawReviewCard(w, cw, chh, active, s){
   ctx.fillStyle = '#22303f';
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText(w.w, 0, chh*0.28);
+  if (ok){
+    ctx.font = `900 ${Math.min(cw*0.2, chh*0.24, 30*s)}px ${FONT}`;
+    ctx.fillStyle = '#2f9c55';
+    ctx.fillText('✓', cw/2 - cw*0.14, -chh/2 + chh*0.16);
+  }
+}
+
+// mini 页共用的操作提示（3–6 岁：把"听 → 点这张"的动作写在脸上）。onDark=true 用于暗底结算页
+function drawMiniCaption(qz, y, s, onDark){
+  if (!qz) return;
+  const n = (qz.round && qz.round.words.length) || 0;
+  const txt = !n ? 'REVIEW' : qz.done ? 'ALL DONE!'
+            : 'LISTEN · TAP THE WORD  ' + Math.min(qz.answered, n) + '/' + n;
+  ctx.save();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = `900 ${Math.min(18*s, W*0.032)}px ${FONT}`;
+  ctx.lineWidth = 5*s;
+  ctx.strokeStyle = onDark ? 'rgba(20,50,90,0.6)' : 'rgba(255,255,255,0.85)';
+  ctx.strokeText(txt, W/2, y);
+  ctx.fillStyle = onDark ? '#fff6c9' : '#1d4f9c';
+  ctx.fillText(txt, W/2, y);
+  ctx.restore();
 }
 
 function drawCheer(){
@@ -4761,18 +4935,13 @@ function drawCheer(){
   ctx.fillText(label, 0, 0);
   ctx.restore();
 
-  // 复习提示
+  // 复习提示 → mini 动作指令（LISTEN · TAP THE WORD + 进度；空词轮退回原来的 REVIEW 字样）
   ctx.save();
   ctx.globalAlpha = out * clamp((c.t - 0.35) / 0.3, 0, 1);
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.font = `900 ${20*s}px ${FONT}`;
-  ctx.lineWidth = 5*s; ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-  ctx.strokeText('REVIEW', W/2, H*0.34 + INSET.t);
-  ctx.fillStyle = '#1d4f9c';
-  ctx.fillText('REVIEW', W/2, H*0.34 + INSET.t);
+  drawMiniCaption(c.quiz, H*0.34 + INSET.t, s, false);
   ctx.restore();
 
-  // 单词卡：图 + 词，逐个朗读时高亮当前卡；点卡片可重听
+  // 单词卡：图 + 词；mini 语义下按作答状态描边（绿=点对，金=提示，蓝=兜底跳过）
   const words = c.words || [];
   const cols = words.length;
   G.cheerRects = [];
@@ -4785,15 +4954,15 @@ function drawCheer(){
   words.forEach((w, i) => {
     const appear = clamp((c.t - 0.15 - i*0.1) / 0.3, 0, 1);
     if (appear <= 0) return;
-    const active = c.spoken - 1 === i;
+    const flag = miniFlag(c.quiz, w);
     const cx = gx0 + i*(cw+gap) + cw/2;
     const cy = gy0 + chh/2;
     ctx.save();
     ctx.globalAlpha = out;
     ctx.translate(cx, cy);
-    const sc = easeOutBack(appear) * (active ? 1.08 : 1);
+    const sc = easeOutBack(appear) * ((flag === 'glow' || flag === 'ok') ? 1.08 : 1);
     ctx.scale(sc, sc);
-    drawReviewCard(w, cw, chh, active, s);
+    drawReviewCard(w, cw, chh, flag === 'glow', s, flag);
     ctx.restore();
     G.cheerRects.push({ x: cx - cw/2, y: cy - chh/2, w: cw, h: chh, word: w });
   });
@@ -4899,7 +5068,7 @@ function drawClear(){
   ctx.fillStyle = '#ffd85c';
   ctx.fillText('★ × ' + G.stars + ' / ' + (MONSTERS_PER_LEVEL*3), W/2, headY + headSize + mh + 62*s);
 
-  // 本关学过的词：3 列网格，点一下重听
+  // 本关学过的词：3 列网格，mini 主动检索（点对绿框 / 提示金边 / 兜底淡蓝，答过可再点重听）
   const words = v.words || [];
   const n = words.length;
   const cols = 3;
@@ -4909,17 +5078,19 @@ function drawClear(){
   const chh = Math.min(cw*0.86, (H*0.34) / rows);
   const gx0 = W/2 - (cw*cols + gap*(cols-1))/2;
   const gy0 = H*0.50;
+  drawMiniCaption(v.quiz, gy0 - chh*0.5 - 16*s, s, true);
   G.clearRects.words = [];
   words.forEach((w, i) => {
     const appear = clamp((v.t - 0.5 - i*0.1) / 0.3, 0, 1);
     if (appear <= 0) return;
     const cx = gx0 + (i%cols)*(cw+gap) + cw/2;
     const cy = gy0 + Math.floor(i/cols)*(chh+gap) + chh/2;
-    const active = Math.floor(v.spoken) - 1 === i;
+    const flag = miniFlag(v.quiz, w);
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.scale(easeOutBack(appear), easeOutBack(appear));
-    drawReviewCard(w, cw, chh, active, s);
+    const sc = easeOutBack(appear) * ((flag === 'glow' || flag === 'ok') ? 1.06 : 1);
+    ctx.scale(sc, sc);
+    drawReviewCard(w, cw, chh, flag === 'glow', s, flag);
     ctx.restore();
     G.clearRects.words.push({ x: cx - cw/2, y: cy - chh/2, w: cw, h: chh, word: w });
   });
@@ -4983,11 +5154,10 @@ function drawRemedy(){
   ctx.strokeText("LET'S REVIEW", W/2, headY);
   ctx.fillStyle = '#fff6c9';
   ctx.fillText("LET'S REVIEW", W/2, headY);
-  ctx.font = `800 ${Math.min(19*s, W*0.028)}px ${FONT}`;
-  ctx.fillStyle = 'rgba(255,255,255,0.9)';
-  ctx.fillText('Read these words, then try again!', W/2, headY + headSize*0.95);
+  // 迷你提示：把原来的"读这些词"改成明确的"听 → 点"动作指令（暗底版）
+  drawMiniCaption(r.quiz, headY + headSize*0.95, s, true);
 
-  // 本局错词卡：逐个朗读并高亮，点卡片可重听
+  // 本局错词卡：mini 主动检索，按作答状态描边
   const words = r.words || [];
   const cols = Math.min(3, Math.max(1, words.length));
   const rows = Math.max(1, Math.ceil(words.length / cols));
@@ -5000,14 +5170,15 @@ function drawRemedy(){
   words.forEach((w, i) => {
     const appear = clamp((r.t - 0.1 - i*0.08) / 0.3, 0, 1);
     if (appear <= 0) return;
-    const active = r.spoken - 1 === i;
+    const flag = miniFlag(r.quiz, w);
+    const active = flag === 'glow';
     const cx = gx0 + (i%cols)*(cw+gap) + cw/2;
     const cy = gy0 + Math.floor(i/cols)*(chh+gap) + chh/2;
     ctx.save();
     ctx.translate(cx, cy);
-    const sc = easeOutBack(appear) * (active ? 1.06 : 1);
+    const sc = easeOutBack(appear) * ((active || flag === 'ok') ? 1.06 : 1);
     ctx.scale(sc, sc);
-    drawReviewCard(w, cw, chh, active, s);
+    drawReviewCard(w, cw, chh, active, s, flag);
     ctx.restore();
     G.remedyRects.push({ x: cx - cw/2, y: cy - chh/2, w: cw, h: chh, word: w });
   });
@@ -5526,12 +5697,9 @@ function update(dt, realDt){
       const r = G.remedy;
       if (!r) break;
       r.t += realDt;
-      if (r.spoken < r.words.length && r.t >= r.nextSpeak){
-        const w = r.words[r.spoken];
-        r.spoken++;
-        if (G.soundOn) Pron.say(w.w, 'en-US', { rate: 0.78, pitch: 1.02, cancel: false });
-        r.nextSpeak = r.t + 0.85;
-      }
+      // mini：6s 无操作自动高亮正确卡并跳过（不记答对、不写 HP）。
+      // 不给 onDone：补救页永远由 CONTINUE（或左上角退出）收尾，保底可退出。
+      miniTick(r, realDt, null);
       break;
     }
     case 'gameover': {
@@ -5541,30 +5709,26 @@ function update(dt, realDt){
     case 'cheer': {
       const c = G.cheer;
       c.t += realDt;
-      // 等上一句真正播完再读下一词，否则两句会同时出声；soundOn 关闭时 isBusy 恒为 false
-      if (c.spoken < c.words.length && c.t >= c.nextSpeak && !Pron.isBusy()){
-        const w = c.words[c.spoken];
-        c.spoken++;
-        if (G.soundOn) Pron.say(w.w, 'en-US', { rate: 0.78, pitch: 1.02, cancel: false });
-        c.nextSpeak = c.t + 0.85;
-      }
-      const allSpoken = !G.soundOn || c.spoken >= c.words.length;
-      if ((c.t >= c.endT && allSpoken && !Pron.isBusy()) || c.t >= c.endT + 6){
+      // 收页：celebrate 页答完（或兜底到点）才前进；G.cheer 已换/时间未到则忽略，保证幂等
+      const end = () => {
+        if (G.cheer !== c || c.t <= 0.6) return;
         G.cheer = null; G.cheerRects = []; startAdvance();
-      }
+      };
+      // mini 接管逐词朗读（播一词等一点，6s 无操作自动高亮正确卡再跳过）；答完触发 end
+      miniTick(c, realDt, end);
+      // 逐词朗读的进度由 miniNext 维护在 c.spoken（= 已解决词数），供下面的 endT 节奏判定
+      const allSpoken = !G.soundOn || c.spoken >= c.words.length;
+      // 原有固定时长兜底保留：mini 答完走 endT 节奏，一个都不点也被 endT + 6 硬断送走，绝不卡住
+      if (c.t >= c.endT + 6) end();
+      else if (c.quiz.done && c.t >= c.endT && allSpoken && !Pron.isBusy()) end();
       break;
     }
     case 'clear': {
       const v = G.clear;
       v.t += realDt;
-      // 先让 "Level clear! / You did it!" 播完，再逐词复习，避免与结算语撞车
-      if (v.spoken < v.words.length && v.t >= v.nextSpeak && !Pron.isBusy()){
-        const w = v.words[v.spoken];
-        v.spoken++;
-        v.nextSpeak = v.t + 0.95;
-        if (G.soundOn) Pron.say(w.w, 'en-US', { rate: 0.78, pitch: 1.02, cancel: false });
-        AudioFX.chime();
-      }
+      // mini：先让 "Level clear! / You did it!" 播完（miniAsk 用 cancel:false 排在后面），
+      // 之后逐词主动检索，6s 无操作自动高亮并跳过。结算页不自动跳转，出口永远是那两个按钮。
+      miniTick(v, realDt, null);
       break;
     }
     case 'advance': {
@@ -5723,8 +5887,8 @@ function onPointer(x, y){
   }
 
   if (G.state === 'select'){
-    // 今日复习入口（无到期词置灰不可点，spec：按钮 N 与到期总数一致）
-    if (G.reviewRect && inRect(G.reviewRect) && Store.dueWords(999).length){
+    // 今日复习入口（无到期词置灰不可点，spec：按钮 N 与到期总数一致）——读缓存，不再每次点击重新聚合
+    if (G.reviewRect && inRect(G.reviewRect) && refreshDueCount(false) > 0){
       startReview();
       return;
     }
@@ -5739,8 +5903,9 @@ function onPointer(x, y){
   if (G.state === 'remedy'){
     const rm = G.remedy;
     if (rm && rm.t > 0.6){
+      // 卡片：主动检索（答过的卡退化为重听）；CONTINUE 在卡片矩形之外，永远可点（保底可退出）
       for (const wr of (G.remedyRects || [])){
-        if (inRect(wr)){ if (G.soundOn) Pron.say(wr.word.w, 'en-US', { rate: 0.78, pitch: 1.02 }); return; }
+        if (inRect(wr)){ miniTap(rm, wr.word); return; }
       }
       if (G.remedyBtn && inRect(G.remedyBtn)){ resumeFromRemedy(); return; }
     }
@@ -5769,8 +5934,9 @@ function onPointer(x, y){
   if (G.state === 'cheer'){
     const c = G.cheer;
     if (c && c.t > 0.4){
+      // 卡片：mini 作答（答过的卡按重听处理，spec 4.4 第 4 条）
       for (const wr of (G.cheerRects || [])){
-        if (inRect(wr)){ if (G.soundOn) Pron.say(wr.word.w, 'en-US', { rate: 0.78, pitch: 1.02 }); return; }
+        if (inRect(wr)){ miniTap(c, wr.word); return; }
       }
       Pron.stop();               // 空白处点击：跳过复习，进入下一只怪兽
       G.cheer = null; G.cheerRects = [];
@@ -5781,11 +5947,12 @@ function onPointer(x, y){
 
   if (G.state === 'clear'){
     const T = G.clearRects;
+    // 出口先判：mini 没答完也绝不能挡住 NEXT LEVEL / LEVELS
     if (inRect(T.next)){ startNextLevel(); return; }
     if (inRect(T.levels)){ exitToSelect(); return; }
     if (T.words){
       for (const wr of T.words){
-        if (inRect(wr)){ if (G.soundOn) Pron.say(wr.word.w, 'en-US', { rate: 0.78, pitch: 1.02 }); return; }
+        if (inRect(wr)){ miniTap(G.clear, wr.word); return; }
       }
     }
     return;
