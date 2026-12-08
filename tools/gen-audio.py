@@ -8,7 +8,14 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 HTML = ROOT / "index.html"
 OUT  = ROOT / "audio" / "us"
 VOICE = "en-US-AriaNeural"          # 标准美式女声，吐字清晰，适合儿童启蒙
+# 个别词需要更清楚的咬字：Aria 把 butter 的 t 读成闪音（像 budder），换 Emma 保留清晰 t
+VOICE_OVERRIDES = {
+    "butter": "en-US-EmmaNeural",
+}
 CONCURRENCY = 6
+
+def voice_for(text: str) -> str:
+    return VOICE_OVERRIDES.get(text.strip().lower(), VOICE)
 
 # 固定短语（与游戏内 Speech.say 文本保持一致）
 PHRASES = [
@@ -44,7 +51,7 @@ async def synth_one(text: str, sem, force, stats):
         for attempt in range(3):
             try:
                 tmp = path.with_suffix(".part")
-                await edge_tts.Communicate(text, VOICE).save(str(tmp))
+                await edge_tts.Communicate(text, voice_for(text)).save(str(tmp))
                 if tmp.stat().st_size < 200:
                     raise RuntimeError("too small")
                 tmp.replace(path)

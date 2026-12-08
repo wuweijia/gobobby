@@ -1985,10 +1985,23 @@ const Pron = (() => {
   let token = 0;                   // 使旧的异步回调失效，避免误清 busy
   let gen = 0;                     // 播放批次代号：stop/新播报 +1，用于作废上一批遗留的延迟复读
   let timer = null;                // 待触发的“复读/下一条”定时器
+  let chain = Promise.resolve();   // 串行播放队列：cancel:false 排队等待，避免两句同时播
+  let pending = 0;                 // 当前批次尚未播完/仍在队列里的条目数
   function slug(t){ return String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
-  function isBusy(){ return busy; }
+  function isBusy(){
+    if (busy || pending > 0) return true;
+    try { const ss = window.speechSynthesis; return !!(ss && (ss.speaking || ss.pending)); } catch(e){ return false; }
+  }
+  function enqueue(task){
+    const g = gen;
+    pending++;
+    chain = chain.then(() => {
+      if (g !== gen) return;
+      return task(g);
+    }).then(() => { if (g === gen) pending--; }, () => { if (g === gen) pending--; });
+  }
   function clearTimer(){ if (timer){ clearTimeout(timer); timer = null; } }
-  function stop(){ gen++; token++; clearTimer(); if (cur){ try { cur.pause(); } catch(e){} cur = null; } busy = false; Speech.stop(); }
+  function stop(){ gen++; token++; clearTimer(); chain = Promise.resolve(); pending = 0; if (cur){ try { cur.pause(); } catch(e){} cur = null; } busy = false; Speech.stop(); }
   function file(text, rate){
     return new Promise(res => {
       const k = slug(text);
@@ -2013,46 +2026,49 @@ const Pron = (() => {
     opt = opt || {};
     if (!text) return;
     if (opt.cancel !== false) stop();
-    const g = gen;
     const en = !lang || String(lang).toLowerCase().startsWith('en');
-    if (en){
-      file(text, opt.rate != null ? opt.rate : 0.85).then(ok => {
+    const rate = opt.rate != null ? opt.rate : 0.85;
+    enqueue(g => {
+      if (!en){ Speech.say(text, lang, opt); return; }
+      return file(text, rate).then(ok => {
         if (g !== gen) return;                 // 本批已被打断：不再走回退，避免重播
         if (!ok) Speech.say(text, lang || 'en-US', opt);
       });
-    } else {
-      Speech.say(text, lang, opt);
-    }
+    });
   }
   function echo(text){
     stop();
-    const g = gen;
-    file(text, 0.7).then(ok => {
+    enqueue(g => file(text, 0.7).then(ok => {
       if (g !== gen) return;                   // 已切到下一个词：作废这次复读
       if (!ok){ Speech.seq([{ text, lang:'en-US', rate:0.7, pitch:1.05 }, { text, lang:'en-US', rate:0.85, pitch:1.05 }]); return; }
-      clearTimer();
-      timer = setTimeout(() => { timer = null; if (g !== gen) return; file(text, 0.85); }, 260);
-    });
+      return new Promise(res => {
+        clearTimer();
+        timer = setTimeout(() => {
+          timer = null;
+          file(text, 0.85).then(() => res(), () => res());
+        }, 260);
+      });
+    }));
   }
   // 顺序播放多条；任一文件缺失则把剩余条目整体交给 Speech.seq 回退
   function seq(items){
     stop();
-    const g = gen;
-    let i = 0;
-    const next = () => {
-      if (g !== gen) return;                   // 本批已被打断：停止继续
-      if (i >= items.length) return;
-      const it = items[i++];
-      const en = !it.lang || String(it.lang).toLowerCase().startsWith('en');
-      if (!en){ Speech.seq(items.slice(i - 1)); return; }
-      file(it.text, it.rate != null ? it.rate : 0.85).then(ok => {
-        if (g !== gen) return;
-        if (!ok){ Speech.seq(items.slice(i - 1)); return; }
-        clearTimer();
-        timer = setTimeout(next, 220);
-      });
-    };
-    next();
+    enqueue(g => new Promise(res => {
+      let i = 0;
+      const next = () => {
+        if (g !== gen || i >= items.length){ res(); return; }
+        const it = items[i++];
+        const en = !it.lang || String(it.lang).toLowerCase().startsWith('en');
+        if (!en){ Speech.seq(items.slice(i - 1)); res(); return; }
+        file(it.text, it.rate != null ? it.rate : 0.85).then(ok => {
+          if (g !== gen){ res(); return; }
+          if (!ok){ Speech.seq(items.slice(i - 1)); res(); return; }
+          clearTimer();
+          timer = setTimeout(() => { timer = null; next(); }, 220);
+        });
+      };
+      next();
+    }));
   }
   return { say, echo, seq, stop, slug, isBusy };
 })();
@@ -2680,7 +2696,7 @@ function startCheer(starsGot){
   // 复习轮：逐词朗读并高亮本只怪兽的单词卡，读完固定时长后自动前进（不依赖音频完成信号，避免卡住）
   const words = G.lastWordsRef;
   const c = { t: 0, stars: starsGot, words, spoken: 0, nextSpeak: 0.9 };
-  c.endT = 0.9 + words.length * 0.85 + 0.6;
+  c.endT = 0.9 + words.length * 0.9 + 0.6;
   G.cheer = c;
   G.cheerRects = [];
   G.ultra.pose = 'victory';
@@ -2691,6 +2707,7 @@ function startCheer(starsGot){
 // 前进过渡：世界横卷、区域换色，奥特曼跑向下一个区域；跑完下一只怪兽才走进来
 const ADVANCE_DUR = 1.25;
 function startAdvance(){
+  Pron.stop();               // 跳过/超时进入下一场时，先把还没播完的复习词掐掉
   nextRound();
   G.state = 'advance';
   G.adv = { t: 0 };
@@ -4458,7 +4475,20 @@ function drawCheer(){
   ctx.scale(pop, pop);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const bw = 360*s, bh = 74*s;
+  // 横幅宽度按文字实测反推，否则长句（第 2、3 只）会顶穿圆角底
+  const label = 'MONSTER ' + G.round + ' DEFEATED!  ★ × ' + c.stars;
+  const bh = 74*s;
+  const padX = 34*s;
+  const maxBw = Math.min(W - 24*S, 560*s);
+  let fs = 26*s;
+  ctx.font = `900 ${fs}px ${FONT}`;
+  let tw = ctx.measureText(label).width;
+  if (tw + padX*2 > maxBw){
+    fs = Math.max(14*s, fs * (maxBw - padX*2) / tw);
+    ctx.font = `900 ${fs}px ${FONT}`;
+    tw = ctx.measureText(label).width;
+  }
+  const bw = Math.min(maxBw, Math.max(360*s, tw + padX*2));
   ctx.shadowColor = 'rgba(20,50,90,0.35)';
   ctx.shadowBlur = 22*s;
   rr(-bw/2, -bh/2, bw, bh, 22*s);
@@ -4469,9 +4499,9 @@ function drawCheer(){
   ctx.fill();
   ctx.shadowBlur = 0;
   ctx.lineWidth = 4*s; ctx.strokeStyle = '#fff8d8'; ctx.stroke();
-  ctx.font = `900 ${26*s}px ${FONT}`;
+  ctx.font = `900 ${fs}px ${FONT}`;
   ctx.fillStyle = '#8a4a00';
-  ctx.fillText('MONSTER ' + G.round + ' DEFEATED!  ★ × ' + c.stars, 0, 0);
+  ctx.fillText(label, 0, 0);
   ctx.restore();
 
   // 复习提示
@@ -5172,19 +5202,24 @@ function update(dt, realDt){
     case 'cheer': {
       const c = G.cheer;
       c.t += realDt;
-      if (c.spoken < c.words.length && c.t >= c.nextSpeak){
+      // 等上一句真正播完再读下一词，否则两句会同时出声；soundOn 关闭时 isBusy 恒为 false
+      if (c.spoken < c.words.length && c.t >= c.nextSpeak && !Pron.isBusy()){
         const w = c.words[c.spoken];
         c.spoken++;
         if (G.soundOn) Pron.say(w.w, 'en-US', { rate: 0.78, pitch: 1.02, cancel: false });
         c.nextSpeak = c.t + 0.85;
       }
-      if (c.t >= c.endT){ G.cheer = null; G.cheerRects = []; startAdvance(); }
+      const allSpoken = !G.soundOn || c.spoken >= c.words.length;
+      if ((c.t >= c.endT && allSpoken && !Pron.isBusy()) || c.t >= c.endT + 6){
+        G.cheer = null; G.cheerRects = []; startAdvance();
+      }
       break;
     }
     case 'clear': {
       const v = G.clear;
       v.t += realDt;
-      if (v.spoken < v.words.length && v.t >= v.nextSpeak){
+      // 先让 "Level clear! / You did it!" 播完，再逐词复习，避免与结算语撞车
+      if (v.spoken < v.words.length && v.t >= v.nextSpeak && !Pron.isBusy()){
         const w = v.words[v.spoken];
         v.spoken++;
         v.nextSpeak = v.t + 0.95;
