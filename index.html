@@ -3084,6 +3084,11 @@ const MINI_TIMEOUT = 6;       // 无操作兜底（秒）
 const MINI_BEAT = 1.5;        // 兜底时"自动高亮正确卡"的展示拍（纯表现节奏，不是答题时限）
 const MINI_DONE_BEAT = 0.9;   // 最后一个词解决后的反馈停留，避免结算页一闪就切走
 const MINI_QUIZ_MAX = 3;      // 判定集词数上限（= 3–6 岁选项上限，spec 4.2）
+// 庆祝页"绝不卡住"的兜底：连续这么多秒没有任何新词被读出（c.spoken 不变）才强制前进。
+// 必须大于一个词的合法被动节奏：播音（Pron 单文件看门狗 5s）+ MINI_TIMEOUT(6) + MINI_BEAT(1.5) = 12.5s。
+// 绝不能用固定总时长（旧实现 `c.t >= c.endT + 6` = 10.2s）：那会把第 2、3 个词的朗读掐掉
+// （Chromium 实测：被动停留时前两个词读完，第三个词永不出声）。
+const CHEER_STALL_MAX = 20;
 // Task 11（RULING T11-5）：通关页最多显示 10 张回顾卡，但 mini 只判 ≤3 词（RULING T7-7）。
 // 判定集**之外**的卡只陪读/重听、不参与判题——绘制时降到这个 alpha，让 3 张活卡成为
 // "LISTEN · TAP THE WORD" 指令下唯一显眼的目标。判定集真源仍是 miniInQuiz，不开第二份名单。
@@ -3337,7 +3342,8 @@ function afterMonsterDefeated(starsGot){
 function startCheer(starsGot){
   G.state = 'cheer';
   // 复习升级（spec 4.4）：被动逐词朗读 → mode='mini' 主动检索，播一词等一次点击。
-  // 固定时长 endT 的自动前进保留为兜底：孩子一个都不点也绝不会卡在庆祝页。
+  // 兜底仍在：孩子一个都不点，mini 也会逐词「6s 无操作 → 高亮正确卡 → 下一词」自己走完，
+  // 三个词读完才前进（见 CHEER_STALL_MAX）；真正的停摆由 stall 硬断兜住。
   // RULING T7-7：庆祝页的卡就是刚打败那只的 3 个词，显示集与判定集天然一致。
   const words = G.lastWordsRef;
   const c = { t: 0, stars: starsGot, words, spoken: 0, quiz: startMini(miniQuizWords(words)) };
@@ -6607,9 +6613,13 @@ function update(dt, realDt){
       miniTick(c, realDt, end);
       // 逐词朗读的进度由 miniNext 维护在 c.spoken（= 已解决词数），对照判定集长度判节奏
       const allSpoken = !G.soundOn || c.spoken >= c.quiz.round.words.length;
-      // 两条出口共用 endT 门槛：答完要停满 endT，一个都不点也被 endT + 6 硬断送走，绝不卡住。
+      // 两条出口共用 endT 门槛：答完要停满 endT；一个都不点时由 mini 自己的 6s+1.5s 兜底逐词推进，
+      // 三个词读完自然收页。硬断只在 mini 真正停摆（CHEER_STALL_MAX 秒没有新词读出）时生效，
+      // 绝不按固定总时长提前切页——那会把还没读的词掐掉（见 CHEER_STALL_MAX 注释）。
       // 孩子主动点空白处（onPointer cheer 分支）不受此门槛限制，随时能跳过这一页。
-      if (c.t >= c.endT + 6) end();
+      if (c.spoken !== c.stallSpoken){ c.stallSpoken = c.spoken; c.stallT = 0; }
+      else c.stallT = (c.stallT || 0) + realDt;
+      if (c.stallT >= CHEER_STALL_MAX) end();
       else if (c.quiz.done && c.t >= c.endT && allSpoken && !Pron.isBusy()) end();
       break;
     }

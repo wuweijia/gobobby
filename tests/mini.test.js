@@ -138,7 +138,7 @@ module.exports = {
       assert.ok(!qz.done);
     }],
 
-    ['cheer 接入：答完自动前进、全程不掉血；完全不动手也会被原有 endT 兜底送走', () => {
+    ['cheer 接入：答完自动前进、全程不掉血；完全不动手也会被 mini 逐词兜底送走', () => {
       const { X, getNow } = harness.load();
       X.Store.data = {}; X.G.soundOn = false;
       const ws = miniWords(X, 3); seedSeen(X, getNow, ws);
@@ -164,19 +164,43 @@ module.exports = {
       for (let i = 0; i < 40 && h2.X.G.state === 'cheer'; i++) h2.X.update(0.05, 0.05);
       assert.notStrictEqual(h2.X.G.state, 'cheer', '零词庆祝页不得卡住');
 
-      // 一个都不点：c.endT + 6 硬兜底必须仍能送走（绝不把孩子留在庆祝页）
+      // 一个都不点：mini 自己的「6s 无操作 → 1.5s 高亮 → 下一词」兜底逐词推进，
+      // 三个词全部走完才收页（被动节奏 3×(6+1.5)+0.9 ≈ 23.4s），绝不把孩子留在庆祝页。
       const h3 = harness.load(); h3.X.G.soundOn = false;
       const ws3 = miniWords(h3.X, 3);
       h3.X.Store.data = {}; seedSeen(h3.X, h3.getNow, ws3);
       h3.X.G.hp = 2; h3.X.G.lastWordsRef = ws3;
       h3.X.startCheer(3);
       const c3 = h3.X.G.cheer;
-      for (let i = 0; i < 100; i++) h3.X.update(0.05, 0.05);     // 5s：已过 endT(4.2s)，未到 endT+6
+      for (let i = 0; i < 100; i++) h3.X.update(0.05, 0.05);     // 5s：已过 endT(4.2s)，第一个词还在等点击
       assert.strictEqual(h3.X.G.state, 'cheer', 'mini 进行中不被固定时长提前收页，否则复习词永远等不到点击');
       assert.strictEqual(c3.quiz.resolved[ws3[0].w], undefined, '6s 未到，第一个词还不该被兜底');
-      for (let i = 0; i < 300 && h3.X.G.state === 'cheer'; i++) h3.X.update(0.05, 0.05);
+      for (let i = 0; i < 900 && h3.X.G.state === 'cheer'; i++) h3.X.update(0.05, 0.05);
       assert.notStrictEqual(h3.X.G.state, 'cheer', '无操作时庆祝页必须自动前进');
+      assert.strictEqual(c3.spoken, 3, '三个词必须全部走完（被动兜底不是提前切页）');
       assert.strictEqual(h3.X.G.hp, 2, '被动兜底同样不掉血');
+    }],
+
+    // 用户试玩反馈（Chromium 实测两次）：打完怪兽后庆祝页三个单词只复读了一两个。
+    // 根因是 case 'cheer' 的 `c.t >= c.endT + 6` 硬断（3 词 endT=4.2s → 10.2s）：
+    // 被动节奏是「播一词 → 6s 无操作 → 1.5s 高亮 → 下一词」，3 个词要 22s+，10.2s 就把后面的词掐掉
+    // （实测第 1、2 词读完，第 3 词永不出声）。硬断必须只在 mini 真正停摆时生效。
+    ['cheer 被动停留：三个词必须全部读出，且读完仍会自动前进（绝不卡住）', async () => {
+      const h = harness.load(); const { X } = h;
+      X.Store.data = {};
+      const ws = miniWords(X, 3); seedSeen(X, h.getNow, ws);
+      X.G.hp = X.G.maxHp; X.G.lastWordsRef = ws;
+      X.startCheer(3);
+      h.audioLog.length = 0;            // startMini 会为判定集预取音频，那不是"读给孩子听"，必须排除
+      const seen = new Set();
+      for (let i = 0; i < 1400 && X.G.state === 'cheer'; i++){
+        X.update(0.05, 0.05);
+        await h.advance(50);          // 冲刷微任务 + 音频桩 onended：Pron 的 enqueue 走 Promise 链
+        heardSlugs(h.audioLog).forEach(s => seen.add(s));
+      }
+      ws.forEach(w => assert.ok(seen.has(slug(w.w)),
+        '被动停留也必须读出 ' + w.w + '，实际只读到 [' + [...seen].join(',') + ']'));
+      assert.notStrictEqual(X.G.state, 'cheer', '三个词读完必须自动前进（绝不卡住）');
     }],
 
     ['clear 接入：mini 不挡退出按钮、不自动跳转、答对走内核', () => {
