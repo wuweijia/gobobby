@@ -4343,13 +4343,17 @@ function drawEmojiRun(icons, cx, cy, fontSize, maxWidth){
 function drawOptions(){
   // 答对例句行（Task 3 / spec §4.4）：只文字、不发声、不折行，无 sent 时 G.sentenceText
   // 就是 null 不显示。画在带区顶部为它预留的那条 22*S 里，绝对坐标、translate 块之外。
+  // 收缩到 12px 地板仍超宽 → 整行不画（fitTextSize 返回 0），只跳过这一行，选项循环照走。
   if (G.sentenceText){
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `800 ${fitFontSize(G.sentenceText, W*0.86, Math.min(18*S, W*0.045), 800)}px ${FONT}`;
-    ctx.fillStyle = 'rgba(40,70,100,0.72)';
-    ctx.fillText(G.sentenceText, W/2, L.optTop + 12*S);
+    const sentSize = fitTextSize(G.sentenceText, W*0.86, Math.min(18*S, W*0.045), 800);
+    if (sentSize){
+      ctx.font = `800 ${sentSize}px ${FONT}`;
+      ctx.fillStyle = 'rgba(40,70,100,0.72)';
+      ctx.fillText(G.sentenceText, W/2, L.optTop + 12*S);
+    }
     ctx.restore();
   }
   const press = (o) => o.press > 0 ? 1 - 0.06 * o.press : 1;
@@ -4639,8 +4643,8 @@ function drawHud(){
         ctx.fillText(txt, hl.readX, barY + barH/2);
       }
     }
-    // 溢出标签（超过 maxStars 的星）只在格子模式出现：数字读数本身就写着 n/max，
-    // 再叠一个 +N 会和它在同一点位打架。
+    // 溢出标签（超过 maxStars 的星）只在格子模式出现：数字读数占的是同一个读数点位
+    // （三档退化 "★ n/max" → "★ n" → 装不下不画），再叠一个 +N 会和它打架。
     if (lay.overflow > 0 && lay.mode === 'pips'){
       ctx.font = `800 ${18*s}px ${FONT}`;
       ctx.fillStyle = '#f0a500';
@@ -5052,6 +5056,15 @@ function fitFontSize(text, maxW, baseSize, weight){
   const measured = ctx.measureText(text).width;
   if (measured <= maxW || measured <= 0) return baseSize;
   return Math.max(12, baseSize * (maxW / measured));
+}
+
+// 名字文字专用：先按 fitFontSize 收缩，再用最终字号实测一次；撞到 12px 地板仍超宽就返回 0，
+// 调用点据此整行不画（spec §4.3「超宽不显示副行」/ §4.4「整行不显示，不折行」——宁可少一行，
+// 不给孩子看被裁掉的字）。
+function fitTextSize(text, maxW, baseSize, weight){
+  const size = fitFontSize(text, maxW, baseSize, weight);
+  ctx.font = `${weight || 800} ${size}px ${FONT}`;
+  return ctx.measureText(text).width <= maxW ? size : 0;
 }
 
 function drawUltraSprite(cx, baseY, pxSize, heroIdx, pose, t){
@@ -5655,14 +5668,18 @@ function drawCheer(){
 
   // 带名庆祝副行（Task 3）：文案走 praise 唯一出口，不在绘制点手拼名字；
   // 画在横幅 translate 块之外、用绝对坐标（harness 不建模 transform）。
+  // 撞 12px 地板仍超宽 → 整行不画（spec §4.3「超宽不显示副行」），后面的复习提示照走。
   ctx.save();
   ctx.globalAlpha = out;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const cheerName = praise('you-did-it').text;
-  ctx.font = `800 ${fitFontSize(cheerName, W*0.80, Math.min(20*s, W*0.045), 800)}px ${FONT}`;
-  ctx.fillStyle = 'rgba(255,255,255,0.95)';
-  ctx.fillText(cheerName, W/2, H*0.18 + INSET.t + 56*s);
+  const cheerSize = fitTextSize(cheerName, W*0.80, Math.min(20*s, W*0.045), 800);
+  if (cheerSize){
+    ctx.font = `800 ${cheerSize}px ${FONT}`;
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.fillText(cheerName, W/2, H*0.18 + INSET.t + 56*s);
+  }
   ctx.restore();
 
   // 复习提示 → mini 动作指令（LISTEN · TAP THE WORD + 进度；空词轮退回原来的 REVIEW 字样）
@@ -6121,10 +6138,15 @@ function drawReviewDone(){
   ctx.fillStyle = '#2f9c55';
   ctx.fillText('GREAT REVIEW!', W/2, py + panelH * 0.22);
 
-  // 带名复习副行（Task 3）：夹在标题与答对数之间，坐标已是绝对的（本函数无 translate）
-  ctx.font = `800 ${fitFontSize(praise('great-review').text, panelW*0.9, Math.min(20*s, panelW*0.05), 800)}px ${FONT}`;
-  ctx.fillStyle = 'rgba(60,90,120,0.72)';
-  ctx.fillText(praise('great-review').text, W/2, py + panelH * 0.31);
+  // 带名复习副行（Task 3）：夹在标题与答对数之间，坐标已是绝对的（本函数无 translate）。
+  // 文案每帧只求值一次；撞到 12px 地板仍超宽则整行不画（spec §4.3「超宽不显示副行」）。
+  const reviewLine = praise('great-review').text;
+  const reviewSize = fitTextSize(reviewLine, panelW*0.9, Math.min(20*s, panelW*0.05), 800);
+  if (reviewSize){
+    ctx.font = `800 ${reviewSize}px ${FONT}`;
+    ctx.fillStyle = 'rgba(60,90,120,0.72)';
+    ctx.fillText(reviewLine, W/2, py + panelH * 0.31);
+  }
 
   ctx.font = `800 ${Math.min(21*s, panelW*0.055)}px ${FONT}`;
   ctx.fillStyle = 'rgba(60,90,120,0.8)';
@@ -6176,7 +6198,12 @@ function setTeacherPanel(on){
   // 名字输入用真实 <input>：Canvas 里画不出光标、也唤不起平板软键盘。
   // 关闭面板必须卸载节点，否则它会一直盖在画面上吃掉孩子的点击与输入。
   const old = document.getElementById('nameInput');
-  if (old) old.remove();
+  if (old){
+    // 卸载前显式收口一次：Firefox 不保证「焦点节点被移除后仍派发 blur」，只靠 onblur 会让
+    // 家长改完名字直接点 ✕ 时静默丢编辑。与 onblur 的 commit 幂等，重复写同值无害。
+    Store.settings.name = old.value; Store.saveSettings();
+    old.remove();
+  }
   if (!on) return;
   const el = document.createElement('input');
   el.id = 'nameInput';
