@@ -633,9 +633,13 @@ git commit -m "feat: 设置面板加名字输入框（真实 input 覆盖层，�
 ### Task 6: 带名音频生成与收尾
 
 **Files:**
-- Modify: `tools/gen-audio.py:21`（`PHRASES` 追加 4 条）
-- Modify: `index.html:2214`（`AV` 由脚本自动 bump）
-- Verify: `audio/us/great-job-bobby.mp3` 等 4 个文件
+- Modify: `tools/gen-audio.py:21`（`PHRASES` 追加 **5** 条：四条 named + 无名版 `Great review!`）
+- Modify: `index.html:2242`（`AV` 由脚本自动 bump）
+- Verify: `audio/us/great-job-bobby.mp3` 等 **5** 个文件
+
+> **执行回写（交付时）**：本节原写「4 条 / `phrases=18` / `:2214` / 4 个文件」均为误算 ——
+> `PHRASES` 实有 15 条故期望 20；`AV` 在 `:2242`；漏了改名孩子实际会念的 `Great review!`。
+> 理由与验收见 spec §5 / §9。
 
 **Interfaces:**
 - Consumes: Task 2 的 `NAMED_LINES` 白名单（slug 必须一一对应）。
@@ -649,12 +653,13 @@ git commit -m "feat: 设置面板加名字输入框（真实 input 覆盖层，�
 - [ ] **Step 2: 生成（需用户当次点头后才跑）**
 
 Run: `/tmp/el-venv/bin/python tools/gen-audio.py`
-Expected: 输出 `phrases=18`；新增 4 个 mp3；`index.html` 的 `AV` 变 `el5`。402 立即停止并报告，不重试。
+Expected: 输出 `phrases=20`；新增 5 个 mp3（`ok=5 skip=760 fail=0`）；`index.html` 的 `AV` 变 `el5`。
+402 立即停止并报告，不重试。**绝不允许加 `--force`**（会把 764 条全部重生成，额度 ×150）。
 
 - [ ] **Step 3: 校验 slug 对应**
 
 Run: `ls audio/us/ | grep bobby`
-Expected: `great-job-bobby.mp3  great-review-bobby.mp3  level-clear-bobby.mp3  you-did-it-bobby.mp3`
+Expected: `great-job-bobby.mp3  great-review.mp3  great-review-bobby.mp3  level-clear-bobby.mp3  you-did-it-bobby.mp3`
 
 - [ ] **Step 4: 全量测试 + 提交**
 
@@ -662,8 +667,8 @@ Run: `node tests/run.js`
 Expected: 全绿。
 
 ```bash
-git add tools/gen-audio.py audio/us/great-job-bobby.mp3 audio/us/level-clear-bobby.mp3 audio/us/you-did-it-bobby.mp3 audio/us/great-review-bobby.mp3 index.html
-git commit -m "feat: 生成 4 条带名表扬音频（AV el4→el5）"
+git add tools/gen-audio.py audio/us/great-job-bobby.mp3 audio/us/level-clear-bobby.mp3 audio/us/you-did-it-bobby.mp3 audio/us/great-review-bobby.mp3 audio/us/great-review.mp3 index.html tests/name.test.js tests/harness.js
+git commit -m "feat: 生成 5 条表扬语音频（AV el4→el5）"
 ```
 
 - [ ] **Step 5: 真机清单交回用户**
