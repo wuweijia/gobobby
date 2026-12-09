@@ -2469,6 +2469,10 @@ const G = {
   hintGlow: 0,
   overStars: 0,
   clouds: [],
+  // 战斗氛围层（2026-12-09 裁定）：0→1 由 update 按状态线性驱动，所有氛围元素乘它。
+  // 纯绘制状态——不进存档，重开就是 0。embers 与 clouds 同批在 computeLayout 播种。
+  tension: 0,
+  embers: [],
   // 今日复习（Task 6）：review = { queue, groupIdx, done, stickers, nextQ } | null
   review: null,
   reviewRect: null,        // 选关页复习按钮命中矩形（绘制时写入）
@@ -2555,6 +2559,10 @@ function computeLayout(){
   if (!G.clouds.length){
     for (let i=0;i<5;i++) G.clouds.push({ x: rand(0,W), y: rand(topH + 54*S, topH + bh*0.42), s: rand(0.6,1.3), v: rand(6,16) });
   }
+  // 氛围层余烬/灰烬：铺满战场高度即可，tension=0 时不画，所以明亮场景里它们是隐形的
+  if (!G.embers.length){
+    for (let i=0;i<14;i++) G.embers.push({ x: rand(0, W), y: rand(topH, topH + bh), s: rand(0.5,1.4), v: rand(10,26), p: rand(0, TAU), warm: (i % 3) === 0 });
+  }
 }
 
 function readInsets(){
@@ -2583,6 +2591,7 @@ function resize(){
     ? clamp(Math.min(W/1200, H/760), 0.62, 1.65)
     : clamp(Math.min(W/760, H/1080), 0.7, 1.6);
   G.clouds = [];
+  G.embers = [];
   relayout();
 }
 
@@ -3782,6 +3791,105 @@ function drawProps(ZC){
   }
 }
 
+// ===== 战斗氛围层（2026-12-09 用户裁定：背景太轻松、没有打怪兽的感觉）=====
+// 不换地图：三个明亮区域与「打败怪兽→前进到新区域」的奖励保留，只在战斗链路把天空/
+// 地面压暗、加裂纹与余烬。答对瞬间回落到明亮，读起来是"黑暗被孩子推回去了"。
+// 两条底线写进常量并由 tests/atmosphere.test.js 钉住：压暗层底边不越过卡片顶（单词必须
+// 是画面里最亮的东西）、不做整屏实心覆盖与单帧跳变（3–6 岁，忽明忽暗是硬禁忌）。
+const TENSION_UP = 0.35;      // 压暗到位的时间（秒）
+const TENSION_DOWN = 0.7;     // 回落时间（秒）——比压暗慢，避免"啪"一下黑白切换
+const TENSION_WASH_A = 0.55;  // multiply 压暗层的 alpha 上限
+const TENSION_VIG_A = 0.38;   // 暗角边缘的 alpha 上限（中心全透明）
+function tensionTarget(state){
+  return (state === 'intro' || state === 'play' || state === 'counter') ? 1 : 0;
+}
+
+// 地面裂纹：从怪兽脚下向外放射的折线。形状按序号哈希取，绝不每帧重掷随机——
+// 抖动会让裂纹"沸腾"，那正是频闪禁忌的另一种形态（同 drawProps 的确定性取法）。
+function drawCracks(k){
+  const m = G.monster; if (!m) return;
+  const gy = L.groundY + 8*S;
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 5; i++){
+    const hv = ((i * 2654435761) >>> 0) % 997;
+    const dir = (hv % 2) ? 1 : -1;
+    const len = (54 + (hv % 40)) * S;
+    const lw = Math.max(1.2, (2.8 - i*0.35) * S);
+    const pts = [];
+    let x = m.x + dir * (10 + i * 7) * S, y = gy;
+    pts.push([x, y]);
+    for (let seg = 1; seg <= 4; seg++){
+      x += dir * len / 4;
+      y += (dropOf(seg, hv)) * S;
+      pts.push([x, y]);
+    }
+    // 两笔：深色底缝 + 暖色芯。只画深色的话，压暗层把地面染成暗橄榄之后裂纹就消失在
+    // 背景里（2026-12-09 浏览器实测：单色暗裂纹在 tension=1 时几乎不可见）；暖芯同时
+    // 让它在明亮地面（tension 爬升的前 0.35s）上读得出，不必等画面变暗才出现。
+    ctx.strokeStyle = 'rgba(18,14,34,' + (0.34*k).toFixed(3) + ')';
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let p = 1; p < pts.length; p++) ctx.lineTo(pts[p][0], pts[p][1]);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,150,80,' + (0.30*k).toFixed(3) + ')';
+    ctx.lineWidth = Math.max(0.8, lw*0.42);
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let p = 1; p < pts.length; p++) ctx.lineTo(pts[p][0], pts[p][1]);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function dropOf(seg, hv){
+  const base = 1.6 + (hv % 7) * 0.35;
+  return seg % 2 ? base : -base * 0.55;
+}
+
+function drawEmbers(k){
+  ctx.save();
+  for (const e of G.embers){
+    const r = (1.5 + 2.1 * e.s) * S;
+    ctx.globalAlpha = (e.warm ? 0.42 : 0.24) * k;
+    ctx.fillStyle = e.warm ? '#ffb066' : '#cfc6ff';
+    circle(e.x, e.y, r, ctx.fillStyle);
+  }
+  ctx.restore();
+}
+
+// 画在 drawSky 之后、怪兽之前：只压背景，主体（怪兽/奥特曼/卡片/HUD）仍按原亮度绘制。
+function drawTension(){
+  const k = G.tension;
+  if (k <= 0.02) return;
+  const top = L.battleTop, bot = L.optTop;
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.globalAlpha = TENSION_WASH_A * k;
+  const g = ctx.createLinearGradient(0, top, 0, bot);
+  g.addColorStop(0, '#2a2450');
+  g.addColorStop(1, '#3a2f4a');
+  ctx.fillStyle = g;
+  ctx.fillRect(-80, top, W + 160, bot - top);
+  ctx.restore();
+  drawCracks(k);
+  drawEmbers(k);
+}
+
+// 暗角画在卡片/HUD 之前：中心 30% 全透明，越靠屏幕角落越暗，UI 永远浮在它上面。
+function drawTensionVignette(){
+  const k = G.tension;
+  if (k <= 0.02) return;
+  const cx = W/2, cy = (L.battleTop + L.optTop) * 0.52;
+  ctx.save();
+  const rg = ctx.createRadialGradient(cx, cy, Math.min(W, H) * 0.30, cx, cy, Math.max(W, H) * 0.72);
+  rg.addColorStop(0, 'rgba(8,10,26,0)');
+  rg.addColorStop(1, 'rgba(8,10,26,' + (TENSION_VIG_A * k).toFixed(3) + ')');
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+}
+
 function drawSky(){
   const ZC = zoneMix();
   const g = ctx.createLinearGradient(0, 0, 0, H);
@@ -4180,8 +4288,15 @@ function drawBadge(){
       circle(px, pipY, pipR*0.42, alive ? 'rgba(255,255,255,0.55)' : 'rgba(160,180,200,0.35)');
     }
   } else {
-    const buttonR = clamp(40*s, 26, 52);
-    const cy2 = badgeBottom - buttonR;
+    // 出题态的发音入口（2026-12-09 用户裁定）：不再悬在怪兽头顶，改放三张卡正上方居中。
+    // 锚点取卡片顶而不是 optTop——矮横屏（740x360）optTop 到卡片顶只有 32px，锚 optTop
+    // 会把喇叭顶进战场、离单词更远。命中框半径 ≥22（44pt 下限），但底边硬夹在卡片顶 -1px：
+    // onPointer 里 L.listen 的判定排在卡片之前（index.html:6977），重叠就会偷走中间那张卡
+    // 的上沿点击——孩子点卡不答题、只重听单词，是这次改动唯一能致命的 bug。
+    const cardTop = (L.options[0] && L.options[0].y) || L.optTop;
+    const buttonR = clamp(24*s, 18, 30);
+    const cx2 = W/2;
+    const cy2 = cardTop - 8*s - buttonR;
     const breathe = 1 + Math.sin(G.t*3.2)*0.045;
 
     ctx.save();
@@ -4189,11 +4304,11 @@ function drawBadge(){
     const ring = buttonR * (1.3 + (Math.sin(G.t*2.4)*0.5 + 0.5)*0.3);
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 4*s;
-    ctx.beginPath(); ctx.arc(cx, cy2, ring, 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx2, cy2, ring, 0, TAU); ctx.stroke();
     ctx.restore();
 
     ctx.save();
-    ctx.translate(cx, cy2);
+    ctx.translate(cx2, cy2);
     ctx.scale(breathe, breathe);
     ctx.shadowColor = 'rgba(40,90,150,0.28)';
     ctx.shadowBlur = 20*s;
@@ -4209,9 +4324,12 @@ function drawBadge(){
     drawSpeakerIcon(0, 0, buttonR*0.52, '#ffffff');
     ctx.restore();
 
-    L.listen = { x: cx - buttonR*1.15, y: cy2 - buttonR*1.15, w: buttonR*2.3, h: buttonR*2.3 };
+    const hr = Math.max(buttonR*1.25, 22);
+    const hitTop = cy2 - hr;
+    L.listen = { x: cx2 - hr, y: hitTop, w: hr*2, h: Math.min(cardTop - 1, cy2 + hr) - hitTop };
 
-    const pipR = 5.5*s, pipGap = 16*s, pipY = cy2 - buttonR - 16*s;
+    // HP 红点仍归怪兽：喇叭下到卡片带了，血量不能跟着下去，锚回头顶原处
+    const pipR = 5.5*s, pipGap = 16*s, pipY = badgeBottom - 8*s;
     for (let i=0; i<3; i++){
       const px = cx - pipGap + i*pipGap;
       const alive = i < m.hp;
@@ -6522,6 +6640,12 @@ function update(dt, realDt){
   G.gearHint = Math.max(0, G.gearHint - realDt);
   G.hintGlow = Math.max(0, G.hintGlow - realDt);
 
+  // 战斗氛围层：线性斜坡而不是指数逼近——线性才能在测试里钉死"0.35s 拉满 / 0.7s 归零"，
+  // 也才不会让 tension 永远差一点点到 1（暗角 alpha 会卡在 0.99 那种假状态）。
+  const tt = tensionTarget(G.state);
+  G.tension = tt > G.tension ? Math.min(tt, G.tension + realDt / TENSION_UP)
+                             : Math.max(tt, G.tension - realDt / TENSION_DOWN);
+
   if (G.gearHold){
     G.gearHold.t += realDt;
     if (G.gearHold.t >= G.gearHold.need){
@@ -6534,6 +6658,14 @@ function update(dt, realDt){
   for (const c of G.clouds){
     c.x += c.v * realDt * c.s;
     if (c.x - 90*c.s > W) { c.x = -90*c.s; c.y = rand(L.battleTop + 54*S, L.battleTop + L.bh*0.26); }
+  }
+  // 余烬只在氛围层存在时飘：tension=0 时不画，省掉每帧 14 次无谓积分
+  if (G.tension > 0.02){
+    for (const e of G.embers){
+      e.y -= e.v * realDt * e.s;
+      e.x += Math.sin(G.t * 0.8 + e.p) * 10 * S * realDt;
+      if (e.y < L.battleTop - 20*S){ e.y = L.optTop + rand(0, 24*S); e.x = rand(0, W); }
+    }
   }
 
   updateParticles(dt);
@@ -6742,6 +6874,7 @@ function render(){
     ctx.translate(-fx, -fy);
   }
   drawSky();
+  drawTension();
   if (G.state !== 'gameover') drawParticles();
   if (G.state !== 'gameover'){
     if (G.state === 'counter') drawCounter();
@@ -6787,6 +6920,9 @@ function render(){
     }
     ctx.restore();
   }
+
+  // 暗角画在所有 UI 之前：卡片带与 HUD 浮在它上面，单词永远是画面里最亮的一块。
+  drawTensionVignette();
 
   const showBattle = G.state !== 'title' && G.state !== 'select' && G.state !== 'gameover' && G.state !== 'clear' && G.state !== 'cheer' && G.state !== 'advance' && G.state !== 'remedy' && G.state !== 'reviewDone';
   const showHud = G.state === 'play' || G.state === 'intro' || G.state === 'recover' || G.state === 'defeat' || G.state === 'counter' || G.state === 'cheer' || G.state === 'advance';

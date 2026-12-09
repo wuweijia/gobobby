@@ -48,11 +48,18 @@ function load(opts){
   const sched = (fn, ms) => { const id = tid++; timers.push({ id, at: now + (ms || 0), fn }); return id; };
   const unsched = (id) => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); };
 
-  const grad = { addColorStop() {} };
+  const mkGrad = () => { const g = { stops: [], addColorStop(o, c){ g.stops.push([parseFloat(o), String(c)]); } }; return g; };
   // 画面文字记录：Proxy 的兜底 noop 会让 fillText 完全不可观测（Task 10 的星条
   // "+N / ★ n/max" 读数与通关页的 x/maxStars 分母都只能从文字里验），所以在
   // target 上显式挂一个收集器——其余 ctx 方法仍走兜底 noop，行为不变。
   const textLog = [];
+  // 2026-12-09 战斗氛围层追加：fillRect 通道。压暗层/暗角是纯覆盖物，既不在 textState
+  // 也不在 styleLog 里，只有「矩形几何 + 当时的 globalAlpha + 合成模式 + 渐变 stop 序列」
+  // 能钉住两件事：它压不压卡片带（可读性底线）、会不会一帧之内把屏幕拍黑（幼儿频闪底线）。
+  // 渐变必须每次新建（旧的裸 grad 被所有 createLinearGradient 共用，stop 序列会跨调用串味）。
+  // seq 与 textState 共用一个计数器：跨通道的绘制先后（暗角必须画在卡片文字之前）只能这么钉。
+  const rectLog = [];
+  let seq = 0;
   // globalAlpha 观测通道（Task 11 RULING T11-5）：通关页"判定集外的惰性卡以降透明度绘制"
   // 既不在 rect 也不在 text 通道里，只有 ctx.globalAlpha 的写入序列能钉住。
   // target 上挂透明 getter/setter：读仍返回最后写入值（真实 canvas 默认 1），
@@ -73,18 +80,28 @@ function load(opts){
   const ctxStub = new Proxy({
     canvas: null,
     textAlign: 'start', textBaseline: 'alphabetic', font: '10px sans-serif',
+    globalCompositeOperation: 'source-over',
     get globalAlpha(){ return _lastAlpha; },
     set globalAlpha(v){ _lastAlpha = v; alphaLog.push(v); },
-    save(){ styleStack.push({ align: this.textAlign, baseline: this.textBaseline, font: this.font }); },
+    save(){ styleStack.push({ align: this.textAlign, baseline: this.textBaseline, font: this.font, alpha: _lastAlpha }); },
     restore(){ const s = styleStack.pop();
-      if (s){ this.textAlign = s.align; this.textBaseline = s.baseline; this.font = s.font; } },
+      // globalAlpha 也随 save/restore 回滚（真实画布如此）：氛围层的 save→设 alpha→restore
+      // 若不回滚，后续 fillRect 登记的 alpha 会一直停在氛围层的值，rect 通道就成了假账。
+      // 回滚走裸赋值、不进 alphaLog——alphaLog 记的是「代码显式写入」，语义与 RULING T11-5 一致。
+      if (s){ this.textAlign = s.align; this.textBaseline = s.baseline; this.font = s.font; _lastAlpha = s.alpha; } },
+    fillRect(x, y, w, h){
+      const st = this.fillStyle;
+      rectLog.push({ seq: seq++, x, y, w, h, alpha: _lastAlpha, comp: this.globalCompositeOperation,
+        style: (st && typeof st === 'object' && st.stops) ? { kind:'gradient', stops: st.stops.slice() }
+              : { kind:'solid', css: String(st) } });
+    },
     fillText(t, x, y){ const s = String(t); textLog.push(s);
       const m = /(\d+(?:\.\d+)?)px/.exec(String(this.font));
-      textState.push({ t: s, x, y, align: this.textAlign, baseline: this.textBaseline,
+      textState.push({ seq: seq++, t: s, x, y, align: this.textAlign, baseline: this.textBaseline,
         size: m ? parseFloat(m[1]) : NaN, w: this.measureText(s).width }); },
     strokeText(t){ textLog.push(String(t)); },
     measureText: (t) => ({ width: String(t).length * 10 }),
-    createLinearGradient: () => grad, createRadialGradient: () => grad,
+    createLinearGradient: mkGrad, createRadialGradient: mkGrad,
     createImageData: (w,h) => ({ data: new Uint8ClampedArray(w*h*4) }),
     getImageData: (x,y,w,h) => ({ data: new Uint8ClampedArray(w*h*4) }),
   }, { get:(t,k)=> (k in t ? t[k] : () => undefined),
@@ -162,7 +179,7 @@ function load(opts){
     await new Promise(r => setImmediate(r));
   }
   return {
-    X: sandbox.__X, sandbox, storeData, textLog, textState, alphaLog, styleLog,
+    X: sandbox.__X, sandbox, storeData, textLog, textState, alphaLog, styleLog, rectLog,
     flushClock, advance, setNow:(ms)=>{now=ms;}, getNow:()=>now,
     audioLog, speechLog,
     setAudioMode:(m)=>{audioMode=m;}, setAudioMs:(ms)=>{audioMs=ms;},
