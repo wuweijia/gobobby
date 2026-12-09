@@ -256,24 +256,16 @@ const BANK = {
     { w:"beige", swatch:'#e9d8b4', sent:"{name} sees something beige." },
     { w:"navy", swatch:'#1d3b8b', sent:"{name} sees something navy." },
   ],
-  numbers: [
-    { w:"one", es:['1️⃣'], sent:"{name} has one star." },
-    { w:"two", es:['2️⃣'], sent:"{name} has two stars." },
-    { w:"three", es:['3️⃣'], sent:"{name} has three stars." },
-    { w:"four", es:['4️⃣'], sent:"{name} has four stars." },
-    { w:"five", es:['5️⃣'], sent:"{name} has five stars." },
-    { w:"six", es:['6️⃣'], sent:"{name} has six stars." },
-    { w:"seven", es:['7️⃣'], sent:"{name} has seven stars." },
-    { w:"eight", es:['8️⃣'], sent:"{name} has eight stars." },
-    { w:"nine", es:['9️⃣'], sent:"{name} has nine stars." },
-    { w:"ten", es:['🔟'], sent:"{name} has ten stars." },
-    { w:"eleven", es:['1️⃣','1️⃣'], sent:"{name} has eleven stars." },
-    { w:"twelve", es:['1️⃣','2️⃣'], sent:"{name} has twelve stars." },
-    { w:"twenty", es:['2️⃣','0️⃣'], sent:"{name} has twenty stars." },
-    { w:"hundred", es:['💯'], sent:"{name} has a hundred stars." },
-    { w:"zero", es:['0️⃣'], sent:"{name} has zero stars." },
-  ],
+  // numbers 组已整组删除（2026-12-10 用户裁定）：数字词的画卡是数字键帽 1️⃣…🔟，
+  // 对 5 岁孩子不是"看图识词"而是"认数字 + 认拼读"，eleven/twenty 还画成两个键帽。
+  // 刻意删组而不是只把它移出 LEVELS——ALL_WORDS（:943）是干扰项全库（roundQuestion:1268），
+  // 留在 BANK 里数字卡会继续作为错误选项出现。L1 的空位由 toys 补上。
   shapes: [
+    // 只留"画的就是这个形状"的条目（2026-12-10 用户裁定，与删数字组同一把尺子）。
+    // 删掉的 6 个：oval→🥚（蛋）、rectangle→📺（电视）、cube→🧊（冰块）、cone→🍦（冰淇淋）、
+    // heart pink→💗、ring shape→💍——图说的是另一个名词，对 5 岁孩子是错误语言输入；
+    // heart pink / ring shape 还是为了避开 ❤️/💍 撞图而造出来的假词。顺带消掉 L3 三处同图
+    //（television/rectangle、fridge/cube、ring/ring shape）。
     { w:"triangle", es:['🔺'] },
     { w:"star", es:['⭐'] },
     { w:"diamond", es:['💎'] },
@@ -281,13 +273,7 @@ const BANK = {
     { w:"cross", es:['❌'] },
     { w:"circle", es:['⭕'] },
     { w:"square", es:['🔲'] },
-    { w:"heart shape", es:['❤️'] },
-    { w:"oval", es:['🥚'] },
-    { w:"rectangle", es:['📺'] },
-    { w:"cube", es:['🧊'] },
-    { w:"cone", es:['🍦'] },
-    { w:"heart pink", es:['💗'] },
-    { w:"ring shape", es:['💍'] },
+    { w:"heart", es:['❤️'] },
   ],
   body: [
     { w:"eye", es:['👁️'] },
@@ -399,30 +385,32 @@ const BANK = {
     { w:"pocket", es:['👖'] },
   ],
   toys: [
-    { w:"ball", es:['⚽'] },
-    { w:"doll", es:['🪆'] },
-    { w:"kite", es:['🪁'] },
-    { w:"balloon", es:['🎈'] },
-    { w:"blocks", es:['🧱'] },
-    { w:"teddy", es:['🧸'] },
-    { w:"puzzle", es:['🧩'] },
-    { w:"robot", es:['🤖'] },
-    { w:"game", es:['🎮'] },
-    { w:"marble", es:['🔮'] },
-    { w:"yoyo", es:['🪀'] },
-    { w:"drum", es:['🥁'] },
-    { w:"guitar", es:['🎸'] },
-    { w:"whistle", es:['📢'] },
-    { w:"toy car", es:['🏎️'] },
-    { w:"toy train", es:['🚂'] },
-    { w:"toy plane", es:['🛩️'] },
-    { w:"spinning top", es:['🌀'] },
-    { w:"dice", es:['🎲'] },
-    { w:"cards", es:['🃏'] },
-    { w:"chess", es:['♟️'] },
-    { w:"bucket", es:['🪣'] },
-    { w:"seesaw", es:['⚖️'] },
-    { w:"swing set", es:['🛝'] },
+    // L1 补位组（2026-12-10 用户裁定：数字组删掉后玩具进 L1）。例句按附录 A 的规则逐词补齐——
+    // L1 的契约是"每个可用词都带一句含 {name} 的句子"（name.test.js:171、bank.test.js）。
+    // 删掉 4 个图不达意的：marble→🔮（水晶球）、whistle→📢（喇叭）、spinning top→🌀（旋风）、
+    // seesaw→⚖️（天平）。swing set 改名 slide：🛝 画的本来就是滑梯，词与图必须对上，
+    // 而词键同时是音频文件名（audio/us/<slug>.mp3），改名只能挑已有音频的词——
+    // video-game / teddy-bear / race-car 都无 mp3，所以 game / teddy / toy car 保持原词。
+    { w:"ball", es:['⚽'], sent:"{name} kicks a ball." },
+    { w:"doll", es:['🪆'], sent:"{name} hugs a doll." },
+    { w:"kite", es:['🪁'], sent:"{name} flies a kite." },
+    { w:"balloon", es:['🎈'], sent:"{name} has a balloon." },
+    { w:"blocks", es:['🧱'], sent:"{name} builds with blocks." },
+    { w:"teddy", es:['🧸'], sent:"{name} hugs a teddy." },
+    { w:"puzzle", es:['🧩'], sent:"{name} does a puzzle." },
+    { w:"robot", es:['🤖'], sent:"{name} has a robot." },
+    { w:"game", es:['🎮'], sent:"{name} plays a game." },
+    { w:"yoyo", es:['🪀'], sent:"{name} plays with a yoyo." },
+    { w:"drum", es:['🥁'], sent:"{name} plays the drum." },
+    { w:"guitar", es:['🎸'], sent:"{name} plays the guitar." },
+    { w:"toy car", es:['🏎️'], sent:"{name} pushes a toy car." },
+    { w:"toy train", es:['🚂'], sent:"{name} rides a toy train." },
+    { w:"toy plane", es:['🛩️'], sent:"{name} throws a toy plane." },
+    { w:"dice", es:['🎲'], sent:"{name} rolls the dice." },
+    { w:"cards", es:['🃏'], sent:"{name} plays cards." },
+    { w:"chess", es:['♟️'], sent:"{name} plays chess." },
+    { w:"bucket", es:['🪣'], sent:"{name} fills the bucket." },
+    { w:"slide", es:['🛝'], sent:"{name} plays on the slide." },
   ],
   vehicles: [
     { w:"car", es:['🚗'] },
@@ -994,8 +982,8 @@ if (document.fonts && document.fonts.values){
 }
 
 const LEVELS = [
-  { id:1, name:'LEVEL 1', tag:'Animals & Food', groups:['farm', 'pets', 'fruit', 'food', 'colors', 'numbers'] },
-  { id:2, name:'LEVEL 2', tag:'Around Me', groups:['wild', 'birds', 'sea', 'veg', 'drink', 'body', 'family', 'toys'] },
+  { id:1, name:'LEVEL 1', tag:'Animals · Food · Toys', groups:['farm', 'pets', 'fruit', 'food', 'colors', 'toys'] },
+  { id:2, name:'LEVEL 2', tag:'Around Me', groups:['wild', 'birds', 'sea', 'veg', 'drink', 'body', 'family'] },
   { id:3, name:'LEVEL 3', tag:'Daily Life', groups:['home', 'school', 'clothes', 'vehicles', 'insects', 'shapes', 'jobs'] },
   { id:4, name:'LEVEL 4', tag:'World & Doing', groups:['nature', 'weather', 'actions', 'feelings', 'adj'] },
   { id:5, name:'LEVEL 5', tag:'Manners · Play · Meals', groups:['polite','play','meal'] },

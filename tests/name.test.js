@@ -167,8 +167,9 @@ module.exports = {
       const l1 = X.LEVELS[0].groups.flatMap(g => X.BANK[g]).filter(X.wordUsable);
       assert.ok(l1.length > 0, 'L1 词数为 0，groups 取法错了');
       // 精确钉住词数：groups 若改名/少一组，flatMap 会吐出 undefined，被 wordUsable 的
-      // !!w 静默吞掉，只断言 >0 的用例仍会绿（spec 附录 A：L1 = 98 条）。
-      assert.strictEqual(l1.length, 98, 'L1 可用词数必须恰为 spec 附录 A 的 98 条');
+      // !!w 静默吞掉，只断言 >0 的用例仍会绿（spec 附录 A：L1 = 103 条；2026-12-10 数字组 15 词
+      // 删除、toys 20 词补位，98 → 103）。
+      assert.strictEqual(l1.length, 103, 'L1 可用词数必须恰为 spec 附录 A 的 103 条');
       const missing = l1.filter(w => typeof w.sent !== 'string' || !w.sent.includes('{name}'));
       // 沙箱 realm 造出的数组原型不是宿主 realm 的，deepStrictEqual 会因原型不同而恒失败
       // （同因见 meta.test.js:16 的 plain() 注释）。扩展运算符只把值搬回宿主 realm：

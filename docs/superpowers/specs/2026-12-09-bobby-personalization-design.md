@@ -163,9 +163,10 @@
    统一走 `fitTextSize`（`index.html:5061-5068`）。**标题副标题与 HUD 名字标签刻意不加抑制** ——
    spec §4.1/§4.2 未写该语义，且抑制会让孩子在极端情况下彻底丢掉身份行；改与不改都应有真机证据，
    见 §8 最后一条。
-5. **§5 音频条目数 4 → 5**（多出的是无名版 `Great review!`），理由见 §5 正文。附录 A 的句子数是
+5. **§5 音频条目数 4 → 5**（多出的是无名版 `Great review!`），理由见 §5 正文。附录 A 的句子数原为
    **98 条进库**（列 99 行；`color` 一行词库无对应词已跳过，`orange` 在 `colors` 组的实际词键是
-   `orange color`，两组各挂各句），提交信息与测试计数均按 98。
+   `orange color`，两组各挂各句），提交信息与测试计数均按 98。**2026-12-10 起为 103 条**（数字组 15 条
+   删除、toys 20 条补位，见 §10），`tests/name.test.js` 与 `tests/bank.test.js` 的钉值同步。
 
 ## 附录 A：L1 句子清单（待用户审定）
 
@@ -266,19 +267,60 @@
 - beige: `{name} sees something beige.`
 - navy: `{name} sees something navy.`
 
-**numbers**
-- one: `{name} has one star.`
-- two: `{name} has two stars.`
-- three: `{name} has three stars.`
-- four: `{name} has four stars.`
-- five: `{name} has five stars.`
-- six: `{name} has six stars.`
-- seven: `{name} has seven stars.`
-- eight: `{name} has eight stars.`
-- nine: `{name} has nine stars.`
-- ten: `{name} has ten stars.`
-- eleven: `{name} has eleven stars.`
-- twelve: `{name} has twelve stars.`
-- twenty: `{name} has twenty stars.`
-- hundred: `{name} has a hundred stars.`
-- zero: `{name} has zero stars.`
+**toys**（2026-12-10 补位，替换原 numbers 组，裁定见 §10）
+- ball: `{name} kicks a ball.`
+- doll: `{name} hugs a doll.`
+- kite: `{name} flies a kite.`
+- balloon: `{name} has a balloon.`
+- blocks: `{name} builds with blocks.`
+- teddy: `{name} hugs a teddy.`
+- puzzle: `{name} does a puzzle.`
+- robot: `{name} has a robot.`
+- game: `{name} plays a game.`
+- yoyo: `{name} plays with a yoyo.`
+- drum: `{name} plays the drum.`
+- guitar: `{name} plays the guitar.`
+- toy car: `{name} pushes a toy car.`
+- toy train: `{name} rides a toy train.`
+- toy plane: `{name} throws a toy plane.`
+- dice: `{name} rolls the dice.`
+- cards: `{name} plays cards.`
+- chess: `{name} plays chess.`
+- bucket: `{name} fills the bucket.`
+- slide: `{name} plays on the slide.`
+
+## 10. 后续修订（2026-12-10，用户裁定）：数字词退场，toys 补位 L1
+
+**起因**：用户「不要数字单词 不适合 5 岁小朋友 换成其他的单词 或者有没有专业的词库 可以用」。
+
+**诊断**：`numbers` 组 15 个词的画卡是数字键帽（`three`→3️⃣，`eleven`→两个 1️⃣，`twenty`→2️⃣0️⃣），
+出的题实际是"认数字 + 认拼读"而不是看图识词；`hundred`→💯 更是符号而非物体。
+
+**裁定**（AskUserQuestion 三问三答）：
+1. **整组删除**，不是移出关卡。`ALL_WORDS`（`:943`）是**干扰项全库**（`roundQuestion:1268`），
+   组留在 BANK 里数字卡会继续作为错误选项出现，孩子照样看见 3️⃣。删组后残留的 `one.mp3` 等
+   成为孤儿文件，无害（`gen-audio.py` 只按 BANK 生成，不会误删也不会重建）。
+2. **L1 用 `toys` 补位**（从 L2 整组挪过去，不双挂）。L1 tag 改为 `Animals · Food · Toys`。
+3. **同一把尺子量 `shapes`**：删掉 `oval`→🥚、`rectangle`→📺、`cube`→🧊、`cone`→🍦、
+   `heart pink`、`ring shape`（后两个是为避开 ❤️/💍 撞图造的假词），`heart shape` 归一为 `heart`；
+   顺带消掉 L3 三处同图（television/rectangle、fridge/cube、ring/ring shape）。
+   `toys` 进 L1 前同样清掉 `marble`→🔮、`whistle`→📢、`spinning top`→🌀、`seesaw`→⚖️，
+   `swing set` 改名 `slide`（🛝 画的本来就是滑梯）。
+
+**关于"专业词库"**：最贴合 3–6 岁 ESL 的是 **Cambridge Pre-A1 Starters**（约 250 词、主题分组），
+其次 Oxford Word Skills Basic / DK Picture Dictionary；**Dolch/Fry 视觉词表不适用**——全是
+`the`/`is`/`here` 这类画不出来的功能词。本仓库 BANK 有 814 词 / 36 组，主题覆盖已≥ Starters，
+所以正确动作是拿 Starters 当**查漏清单**而不是推倒重做。
+
+**硬约束（决定了改名只能用已有音频的词）**：词键 `w` 同时是音频文件名 `audio/us/<slug>.mp3`。
+新增或改名而 mp3 不存在时，`Pron` 会静默降级到浏览器 TTS 系统音——正是 §2 明令避免的混声。
+`slide.mp3` / `heart.mp3` 已存在故可改名；`video-game.mp3` / `teddy-bear.mp3` / `race-car.mp3`
+不存在，故 `game` / `teddy` / `toy car` 保持原词。`tests/bank.test.js` 新增一条穷举全库音频覆盖的用例
+把它钉住（改前 814 词零缺失）。**补新词必须跑 `tools/gen-audio.py`，那要用户当次点头。**
+
+**测试**：新文件 `tests/bank.test.js` 6 条（数字词退场 / L1 分组与 tag / 图文不符条目清除 /
+L1 词数 103 且全部带 `{name}` 例句 / toys 与 L1 原有组零撞图 / 全库音频覆盖）；
+`tests/name.test.js` 的 L1 词数钉值 98 → **103**（98 − 15 数字 + 20 玩具）。
+L1–L4 既有的同关撞图（horse/pony、bread/toast 等）本轮不动，`pool.test.js` 只对 L5–L7 强制唯一，
+`pickDecoys` 按 picKey 去重所以两张永不同屏。
+
