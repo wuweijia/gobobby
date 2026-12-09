@@ -340,10 +340,23 @@ module.exports = {
           assert.ok(lay.areaX + lay.spacing*(12 - 0.5) <= lay.barX + lay.barW + 1e-6,
             w + 'x' + h + ' 第 12 格越出 HUD 条：' + JSON.stringify(lay));
         } else {
-          const read = txt.filter(t => /^★\s*\d+\/\d+$/.test(t));
-          assert.ok(read.length, w + 'x' + h + ' 退化模式要写出 ★ n/max 读数');
-          assert.ok(read.some(t => t.replace(/\s/g, '') === '★12/12'),
-            w + 'x' + h + ' 读数应显示 12/12，实得 ' + JSON.stringify(read));
+          // 裁定（Task 1 ruling）后文本读数三档退化（★ n/max → ★ n → 不画），不再必画。
+          // 钉真实几何：画了则文本只能是这两档之一、左缘不得压心形带；让位则必须
+          // 连最小档都真装不下（harness 10px/字度量），且画面上确实一个 ★ 读数都没出现。
+          const hl = plain(X.G.hudHearts);
+          const sr = plain(X.G.starReadout);
+          if (sr){
+            assert.ok(sr.text === '★ ' + lay.total || sr.text === '★ ' + lay.total + '/' + lay.maxStars,
+              w + 'x' + h + ' 读数文本非法：' + sr.text);
+            assert.ok(sr.x - sr.w >= hl.hpRight - 1e-6,
+              w + 'x' + h + ' 读数压上心形带：left=' + (sr.x - sr.w).toFixed(1) + ' hpRight=' + hl.hpRight.toFixed(1));
+          } else {
+            const room = hl.readX - 6*lay.s - hl.hpRight;
+            assert.ok(room < ('★ ' + lay.total).length * 10,
+              w + 'x' + h + ' room=' + room.toFixed(1) + ' 装得下最小档读数却被丢弃');
+            assert.ok(!txt.some(t => t.startsWith('★')),
+              w + 'x' + h + ' G.starReadout 为 null 却画出了 ★ 读数');
+          }
         }
         seen[w + 'x' + h] = lay.mode;
         const t1 = textLog.length;
@@ -404,11 +417,22 @@ module.exports = {
         if (!lay || lay.mode !== 'text') continue;   // pips 模式几何由 starStripLayout 用例锁
         const hl = plain(X.G.hudHearts);
         assert.ok(hl, w + 'x' + h + ' text 模式必须写出心形带几何（G.hudHearts）');
-        const txt = '★ ' + lay.total + '/' + lay.maxStars;
-        const leftEdge = hl.readX - txt.length * 10;                     // 右对齐锚点 − harness 实测宽度
-        if (leftEdge < lay.barX) continue;           // 读数自身越出胶囊：harness 保守高估，不是摆位的错
-        assert.ok(leftEdge >= hl.hpRight - 1e-6,
-          w + 'x' + h + ' 读数压上心形带：leftEdge=' + leftEdge.toFixed(1) + ' < hpRight=' + hl.hpRight.toFixed(1));
+        // Task 1 裁定后读数会三档退化（★ n/max → ★ n → 不画），不能再用"必定是长格式"
+        // 反推宽度——读真实画出的 G.starReadout，断言强度不变：实测左缘 >= 心形右缘。
+        const sr = plain(X.G.starReadout);
+        if (sr){
+          const leftEdge = sr.x - sr.w;
+          if (leftEdge < lay.barX) continue;   // 读数自身越出胶囊：harness 保守高估，不是摆位的错
+          assert.ok(leftEdge >= hl.hpRight - 1e-6,
+            w + 'x' + h + ' 读数压上心形带：leftEdge=' + leftEdge.toFixed(1) + ' < hpRight=' + hl.hpRight.toFixed(1));
+        } else {
+          // 让位必须是因为连最小档都真装不下，而且心形没为它牺牲（裁定的核心不变式）
+          const room = hl.readX - 6*lay.s - hl.hpRight;
+          assert.ok(room < ('★ ' + lay.total).length * 10,
+            w + 'x' + h + ' room=' + room.toFixed(1) + ' 装得下最小档读数却被丢弃');
+          assert.ok(hl.hpR >= 0.72*11*lay.s - 0.01 || hl.hpRight >= hl.readX - 0.5,
+            w + 'x' + h + ' 心形为读数让位（hpR=' + hl.hpR.toFixed(2) + '）');
+        }
         checked++;
       }
       assert.ok(checked >= 1, '至少一个视口真的执行了几何断言，否则这条测试是死的');

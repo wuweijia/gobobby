@@ -4435,27 +4435,26 @@ function starStripLayout(s, barX, barW, maxStars, stars, maxHp, heartsRight){
   };
 }
 
-// HUD 胶囊内几何：心形带与星级读数共用同一条胶囊，必须都从胶囊实际宽度里分配。
+// HUD 胶囊内几何：心形带先拿满自然尺寸，装不下才等比缩；星级读数不参与宽度分配，
+// 只拿心形带剩下的余量，装不下就退化（见 drawHud 的 G.starReadout）。
 // 旧实现把心形锚在 barX+100*s 的固定偏移（胶囊左半整块留白），读数右对齐到胶囊
 // 右缘，360 宽下两者重叠 39px。抽成纯函数是为了可测（starStripLayout 的先例）。
-// 不变式（tests/hud.test.js 钉死）：hpRight <= readX - reserve，且整条带落在胶囊内。
-function hudHeartsLayout(s, barX, barW, maxHp, reserve){
+function hudHeartsLayout(s, barX, barW, maxHp){
   const pad = 14*s;
   const hpR0 = 11*s, hpGap0 = 28*s;
   const readX = barX + barW - pad;
-  // reserve 先夹进胶囊内宽：极窄档（320×568 下 harness 量出 64.2 > 内宽 34.2）
-  // 读数预留比胶囊本身还宽，不夹的话 readX-reserve 落到胶囊左缘之外，不变式无解。
-  const res = Math.max(0, Math.min(reserve, Math.max(0, barW - pad*2)));
-  const avail = Math.max(0, (readX - res) - (barX + pad));
+  const avail = Math.max(0, barW - pad*2);
   const need = (maxHp - 1)*hpGap0 + hpR0*3;
-  // 心距与半径同按 k 收缩，带宽恰为 min(need, avail)。半径不再设 0.62 下限：
-  // 下限只在 k<0.62 时生效，而一经生效就把带宽顶回 avail 之上（33s*0.62 > 33s*k），
-  // 与"不压读数预留区"的不变式冲突——放不下时宁可同心缩到 0，也不越界。
   const k = need > 0 ? Math.min(1, avail/need) : 1;
-  const hpR = hpR0*k;
-  const hpGap = hpGap0*k;
+  // 半径/心距下限守护的是"血量可读"：这是 3–6 岁孩子的核心反馈，星数在收集册与结算页都还看得到。
+  // 下限档仍装不下时整带再等比缩一次，于是 hpRight <= readX 由构造保证，无需给读数预留。
+  const kr = Math.min(1, Math.max(k, 0.72));
+  const kg = Math.min(1, Math.max(k, 0.5));
+  const bandF = (maxHp - 1)*hpGap0*kg + hpR0*3*kr;
+  const f = (bandF > avail && avail > 0) ? avail/bandF : 1;
+  const hpR = hpR0*kr*f, hpGap = hpGap0*kg*f;
   const hpX0 = barX + pad + hpR*1.5;
-  return { hpX0, hpGap, hpR, readX, reserve: res,
+  return { hpX0, hpGap, hpR, readX,
            hpRight: hpX0 + (maxHp - 1)*hpGap + hpR*1.5 };
 }
 
@@ -4486,19 +4485,14 @@ function drawHud(){
   ctx.restore();
 
   // 奥特曼生命值（3 颗心）／复习模式：换成贴纸进度星（无 HP 惩罚）
-  // 两遍求解：心形带 → 星条 → （text 模式）实测读数宽度后重修心形带。
-  // reserve=0 的第一遍就是 pips 模式的终值，不会来回抖。
-  let hl = hudHeartsLayout(s, barX, barW, G.maxHp, 0);
-  const lay = starStripLayout(s, barX, barW, G.maxStars, G.stars, G.maxHp, hl.hpRight);
-  if (lay.mode === 'text'){
-    const txt0 = '★ ' + lay.total + '/' + lay.maxStars;
-    const room = Math.max(20*s, hl.readX - 6*s - hl.hpRight);
-    const size0 = Math.max(11, Math.min(18*s, room/Math.max(4, txt0.length*0.62)));
-    ctx.font = `800 ${size0}px ${FONT}`;
-    hl = hudHeartsLayout(s, barX, barW, G.maxHp, ctx.measureText(txt0).width + 6*s);
-  }
+  // 单遍求解：心形带按胶囊宽度定尺寸，星条起点跟随其右缘（不再各自硬编码 100*s 死区）。
+  // 复习态画的是贴纸进度（只借 hl.hpX0 当起点），星条与文本读数都不参与，直接发布 null；
+  // 读数是否画出来由下面的文本分支决定，这里先清成 null，避免把上一帧的读数留给测试读到。
+  const hl = hudHeartsLayout(s, barX, barW, G.maxHp);
+  const lay = rv ? null : starStripLayout(s, barX, barW, G.maxStars, G.stars, G.maxHp, hl.hpRight);
+  G.hudHearts = rv ? null : hl;
   G.starLayout = lay;
-  G.hudHearts = hl;
+  G.starReadout = null;
   const hpY = barY + barH/2;
   if (!rv){
     for (let i = 0; i < G.maxHp; i++){
@@ -4549,7 +4543,7 @@ function drawHud(){
 
   if (!rv){
     // 星格数 = G.maxStars（RULING T10-3：可达成的 12，不再硬编码 9/13）；装不下就换成一行数字读数
-    // lay/hl 已在心形带处两遍求解并写出 G.starLayout / G.hudHearts，这里只消费几何
+    // lay/hl 已在心形带处单遍求解并写出 G.starLayout / G.hudHearts，这里只消费几何
     if (lay.mode === 'pips'){
       const starR = lay.starR;
       for (let i=0; i<lay.maxStars; i++){
@@ -4572,17 +4566,26 @@ function drawHud(){
         ctx.restore();
       }
     } else {
-      // 数字读数右对齐到胶囊内读数锚点 hl.readX，字号按心形带右缘到锚点的剩余宽度收，绝不吹破条外
-      // （T10 Minor-3 的续篇）：room 与两遍求解 reserve 时用的 size0 公式逐字一致，
-      // 心形带已按 reserve 向左收缩，读数实测左缘必然 >= hl.hpRight，不再各自硬编码死区。
-      const txt = '★ ' + lay.total + '/' + lay.maxStars;
-      const room = Math.max(20*s, hl.readX - 6*s - hl.hpRight);
-      const size = Math.max(11, Math.min(18*s, room/Math.max(4, txt.length*0.62)));
+      // 数字读数只拿心形带剩下的余量 room，右对齐到 hl.readX，并按余量三档退化：
+      // "★ n/max" → "★ n" → 装不下就不画。血量是这个年龄段的核心反馈，星数在收集册
+      // 与结算页都还看得到，所以让位的始终是次要信息（T10 Minor-3 的续篇）。
+      const room = hl.readX - 6*s - hl.hpRight;
+      let txt = '★ ' + lay.total + '/' + lay.maxStars;
+      let size = Math.max(11, Math.min(18*s, room/Math.max(4, txt.length*0.62)));
       ctx.font = `800 ${size}px ${FONT}`;
-      ctx.fillStyle = '#f0a500';
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(txt, hl.readX, barY + barH/2);
+      if (room <= 0 || ctx.measureText(txt).width > room){
+        txt = '★ ' + lay.total;
+        size = Math.max(11, Math.min(18*s, room/Math.max(2, txt.length*0.62)));
+        ctx.font = `800 ${size}px ${FONT}`;
+      }
+      const readW = ctx.measureText(txt).width;
+      if (room > 0 && readW <= room){
+        G.starReadout = { text: txt, x: hl.readX, size, w: readW };
+        ctx.fillStyle = '#f0a500';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(txt, hl.readX, barY + barH/2);
+      }
     }
     // 溢出标签（超过 maxStars 的星）只在格子模式出现：数字读数本身就写着 n/max，
     // 再叠一个 +N 会和它在同一点位打架。
@@ -4593,9 +4596,6 @@ function drawHud(){
       ctx.textBaseline = 'middle';
       ctx.fillText('+' + lay.overflow, barX + barW - 16*s, barY + barH/2);
     }
-  } else {
-    G.starLayout = null;   // 复习态画的是贴纸进度条，别把上一场的星条几何留给测试读到
-    G.hudHearts = null;    // 同因：心形带几何也不留给测试读到
   }
 
   ctx.textAlign = 'left';
