@@ -36,7 +36,9 @@ function singleDamageHits(X, maxHits){
   return hits;
 }
 
-// 自然连击击杀（不刻意断连击）：3 连击起每击 2 点（Task 10 必杀）
+// 自然连击击杀（不刻意断连击）。2026-12-10 起与 singleDamageHits 的伤害相同——必杀的 2 点伤害
+// 已废除（会让血先于词归零，见 killflow.test.js 头部），保留这条通路是为了证明「连计不断档时
+// Boss 依然会死、且死在第 4 个词上」，而不是为了比谁更快。
 function streakHits(X, maxHits){
   let hits = 0;
   while (X.G.monster && X.G.monster.hp > 0 && hits < maxHits){
@@ -165,7 +167,7 @@ module.exports = {
         assert.strictEqual(X.G.stars, 4, '真实结算：3 基础 + 1 Boss（award 必须赶在 popMonster 置空 G.monster 之前）');
       } finally { X.LEVELS[0].groups = saved; }
     }],
-    ['4 hp / 4 词 Boss：combo<3 恰好 4 击死；3 连击必杀出现时更快（Task 10 通路不特判）', () => {
+    ['4 hp / 4 词 Boss：断连击与连击不断都是 4 击死，且死在第 4 个词上', () => {
       const { X } = harness.load();
       X.Store.data = {}; X.Store.meta = EMPTY(); X.G.soundOn = false;
       prepBoss(X, 0);
@@ -175,14 +177,15 @@ module.exports = {
       const hits = singleDamageHits(X, 8);
       assert.strictEqual(hits, 4, '最坏情况（连击不断归零）4 次普通伤害正好打死，不多不少');
       assert.strictEqual(X.G.state, 'defeat');
-      // 自然连击：1+1+2 → 3 击带走 hp4（必杀一击 2 血，RULING T11-3 只要求证明"能死"）
+      // 自然连击（combo 一路涨过 3、4、5）：改前是 1+1+2 = 3 击带走 hp4，第 4 个词永远问不到。
+      // RULING T11-3 只要求证明"能死"，这里把它钉成"恰好 4 击、4 词全问到"（killflow.test.js 的同源锁）。
       const h2 = harness.load();
       h2.X.Store.data = {}; h2.X.Store.meta = EMPTY(); h2.X.G.soundOn = false;
       prepBoss(h2.X, 0);
       h2.X.ask();
       const hits2 = streakHits(h2.X, 8);
-      assert.strictEqual(hits2, 3, '两下普通 + 一记 3 连击必杀 = 3 击');
-      assert.ok(hits2 < 4, '必杀让 Boss 死得更快');
+      assert.strictEqual(hits2, 4, '连击再高也是每击 1 血：4 词 Boss 必须问满 4 题');
+      assert.strictEqual(h2.X.G.round.idx, 4, '词指针走满，Boss 才倒下');
       assert.strictEqual(h2.X.G.state, 'defeat');
     }],
 

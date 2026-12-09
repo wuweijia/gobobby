@@ -1275,8 +1275,14 @@ function roundResult(round, q, correct, now){
   let hint = null, damage = 0, next = { advance:false, done:false };
   if (correct){
     round.combo++; if (round.combo > round.maxCombo) round.maxCombo = round.combo;
-    // 连击必杀（spec 4.6）：3 连击起本次攻击掉 2 血。必须在 round.combo++ 之后判。
-    damage = battle ? (round.combo >= 3 ? 2 : 1) : 0;
+    // 一次答对 = 问一个词 = 掉一点血（2026-12-10 用户报障「点两个单词就通关、复习却有三个词」，
+    // spec 4.6 的 3 连击掉 2 血就此作废）。怪兽血量就是它的词数（startRound:2831
+    // hp = min(take, words.length)），而词指针每次答对只 +1，所以任何 >1 的伤害都会让血比词掉得
+    // 快：连击跨只携带（:2809）时第 2 只第一击就是必杀，两下打死 3 词怪兽，第 3 个词永远问不到，
+    // 庆祝页却仍按整只的词连读。hp = 词数 与「单击可 >1」数学上不可能同时成立，只能砍伤害。
+    // 连击的回报不靠这个数字：金色重击读 G.combo>=2（impact:2979），结算额外星读 maxCombo>=5
+    // （awardMonsterStars），两条都照旧生效。
+    damage = battle ? 1 : 0;
     // 伤害的唯一事实来源：impact 只读 lastDamage，不再自己 --hp（非 battle 恒 0，
     // 因为复习/mini 不建攻击，兜底见 impact 的 ||1）。
     round.lastDamage = damage;
@@ -1286,7 +1292,7 @@ function roundResult(round, q, correct, now){
     if (next.done) round.done = true;
   } else {
     round.combo = 0; round.wrong++; round.qWrong++;
-    round.lastDamage = 0;      // 答错不伤害：清掉上一击的必杀余量
+    round.lastDamage = 0;      // 答错不伤害：清零，绝不允许把上一击的伤害顺延到这一击
     hint = round.qWrong >= 2 ? 'glow' : 'voice';
   }
   return { correct, damage, hint, next };
@@ -2802,7 +2808,8 @@ function startRound(){
   G.hintGlow = 0;
   G.level = level;
   // 连击跨怪兽携带（RULING T10-1）：makeRound 按只重建，若每只都从 0 起步，一关 3 词的
-  // maxCombo 永远够不到 5，"5 连击额外星"就是死内容，且 3 连击必杀只会落在致命一击上。
+  // maxCombo 永远够不到 5，"5 连击额外星"就是死内容。携带的代价是第 2 只起 combo 直接进高位，
+  // 所以伤害必须恒为 1：一旦允许单击 >1，血就会比词跑得快，后面的词永远问不到（见 :1285）。
   // 只认上一个 **battle** 回合：复习/mini 把 G.round 换成自己的 runner，绝不给战斗充能。
   // G.combo 同时是这次携带的种子与 HUD 显示位（answer() 结算后仍从内核同步回来），
   // 因此不引入第二条连击事实来源。错题数/qWrong 保持按只归零——星数公式每只独立算。
@@ -3020,7 +3027,7 @@ function impact(){
   m.squash = kind === 'kick' ? 1.45 : 1.25;
   m.knock = kind === 'kick' ? 1.9 : 1.35;
   m.flash = 1;
-  // 伤害由内核决定（roundResult 写 round.lastDamage）：必杀一击掉 2 血。
+  // 伤害由内核决定（roundResult 写 round.lastDamage）：一次答对 = 一个词 = 一点血。
   // 兜底 ||1 保住"没有内核结论时仍是一点伤害"的旧语义，绝不允许 0 伤害的哑炮。
   const dmg = (G.round && G.round.lastDamage) || 1;
   m.hp -= dmg;
