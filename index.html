@@ -1177,6 +1177,34 @@ const Store = {
 };
 Store.load();
 
+// ---- 名字个性化（spec 2026-12-09-bobby-personalization）----
+// 唯一出口：所有带名字的文案都从这三个函数取，避免名字散落在各绘制点。
+const DEFAULT_NAME = 'Bobby';
+function playerName(){
+  const n = Store.settings && Store.settings.name;
+  if (typeof n !== 'string') return DEFAULT_NAME;
+  return n.trim().slice(0, 12) || DEFAULT_NAME;
+}
+// 带名音频白名单：只有这四条预生成过 mp3（tools/gen-audio.py 的 PHRASES）。
+// 名字不是 Bobby 时语音回无名版——绝不拼名字进音频文本、绝不降级到浏览器 TTS。
+// tpl 是屏幕文字（可以随界面改措辞），named/plain 是音频文本（必须与 mp3 逐字一致）。
+const NAMED_LINES = {
+  'great-job':    { named:'Great job, Bobby!',    plain:'Great job!',    tpl:'Great job, {n}!' },
+  'level-clear':  { named:'Level clear, Bobby!',  plain:'Level clear!',  tpl:'Level clear, {n}!' },
+  'you-did-it':   { named:'You did it, Bobby!',   plain:'You did it!',   tpl:'{n} did it!' },
+  'great-review': { named:'Great review, Bobby!', plain:'Great review!', tpl:'{n}, great review!' },
+};
+function praise(key){
+  const e = NAMED_LINES[key];
+  const name = playerName();
+  return { text: e.tpl.split('{n}').join(name),
+           sayText: name === 'Bobby' ? e.named : e.plain };
+}
+function wordSentence(w){
+  if (!w || typeof w.sent !== 'string' || !w.sent) return null;
+  return w.sent.split('{name}').join(playerName());
+}
+
 // ===== 跨局解锁 id → 资源映射（Task 9 收集册 / 怪兽配色门槛）=====
 // RULING T9-1b：取色基础池恒为 PALETTES 索引 0/1/2（保住 startRound「同一关 3 只配色互不相同」
 // 的老不变量，且新档绝不漏出锁定配色）；pal1/pal2/pal3 各「追加」一套，池 3→4→5→6，
@@ -3301,7 +3329,7 @@ function startCheer(starsGot){
   G.cheerRects = [];
   G.ultra.pose = 'victory';
   G.ultra.poseT = 0;
-  if (G.soundOn) Pron.say('Great job!', 'en-US', { rate: 0.9, pitch: 1.2 });
+  if (G.soundOn) Pron.say(praise('great-job').sayText, 'en-US', { rate: 0.9, pitch: 1.2 });
   miniAsk(c);
 }
 
@@ -3339,8 +3367,8 @@ function showClear(){
   G.ultra.poseT = 0;
   if (G.soundOn){
     Pron.seq([
-      { text:'Level clear!', lang:'en-US', rate:0.9, pitch:1.2 },
-      { text:'You did it!', lang:'en-US', rate:0.9, pitch:1.2 }
+      { text: praise('level-clear').sayText, lang:'en-US', rate:0.9, pitch:1.2 },
+      { text: praise('you-did-it').sayText, lang:'en-US', rate:0.9, pitch:1.2 }
     ]);
   }
   miniAsk(G.clear);   // 排在庆祝语之后
@@ -3417,7 +3445,7 @@ function finishReviewGroup(){
     G.question = null; G.options = [];
     G.state = 'reviewDone';
     refreshDueCount(true);   // 复习结束会顺延这些词的 due：缓存立刻跟上
-    if (G.soundOn) Pron.say('Great review!', 'en-US', { rate:0.9, pitch:1.2 });
+    if (G.soundOn) Pron.say(praise('great-review').sayText, 'en-US', { rate:0.9, pitch:1.2 });
   } else startReviewGroup();
 }
 
