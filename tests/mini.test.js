@@ -1,9 +1,12 @@
-// Task 7：cheer / clear / remedy 的被动重听 → mode='mini' 主动检索（spec 4.4）。
+// clear / remedy 的被动重听 → mode='mini' 主动检索（spec 4.4）。
+// 庆祝页（cheer）2026-12-09 起**不再考孩子**：用户试玩反馈「说完 great job Bobby 后说了一个单词就像卡住了」
+// —— 6s 无操作兜底让每个词之间有 6s 死寂、全程 27s。改为三个词连读（CHEER_GAP 间隔、卡片随朗读高亮、
+// 点卡只排队重听），clear / remedy 的 miniTap/miniNext/miniTick 语义与 6s 兜底原样保留。
 // 用例 1/2 是对 Task 3/4 内核（record advance:false、roundResult 的 mini damage/next）的回归锁，
-// 按 brief 预期直接通过（sanctioned deviation from red-first）；3~11 覆盖本次新增的
-// miniTap/miniNext/miniTick 与三页接入、HP/战斗态隔离、退出路径、帧计时兜底与渲染 smoke。
+// 按 brief 预期直接通过（sanctioned deviation from red-first）；3~11 覆盖 miniTap/miniNext/miniTick
+// 与 clear/remedy 接入、HP/战斗态隔离、退出路径、帧计时兜底与渲染 smoke。
 // 12~17 是 fix round 1（RULING T7-7）新增：兜底展示拍内的点击不得误判、判定集外的卡片点击只重听、
-// 三页判定集 ≤3 词（显示集不变）、cheer 收页必须停满 endT、drawHud 贴纸星步长的布局探针。
+// clear/remedy 判定集 ≤3 词（显示集不变）、cheer 收页必须停满 endT、drawHud 贴纸星步长的布局探针。
 const assert = require('assert');
 const harness = require('./harness');
 
@@ -20,6 +23,15 @@ function seedSeen(X, getNow, ws){
 // 与 index.html 里 Pron 的音频文件名同源：audio/us/<slug>.mp3?<QS>
 const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const heardSlugs = (log) => log.map(s => { const m = /\/([^/]+)\.mp3/.exec(s); return m ? m[1] : s; });
+// mini 语义的宿主：clear（cheer 已改成连读，不再挂 quiz）。ws 既是显示集也是判定集。
+function clearHost(X, getNow, ws){
+  X.Store.data = {}; X.G.soundOn = false;
+  seedSeen(X, getNow, ws);
+  X.G.levelWords = ws.slice(); X.G.lastWordsRef = ws;
+  X.G.levelIdx = 0;
+  X.showClear();
+  return X.G.clear;
+}
 
 module.exports = {
   name: 'mini',
@@ -40,20 +52,16 @@ module.exports = {
 
     ['miniTap 点对：内核记 stats + 顺延 due，但 stage 不刷、HP 与战斗态零污染', () => {
       const { X, getNow } = harness.load();
-      X.Store.data = {};
-      X.G.soundOn = false;                       // 关掉音频：兜底计时用显式 dt 驱动（不依赖 isBusy）
-      const ws = miniWords(X, 3); seedSeen(X, getNow, ws);
+      const ws = miniWords(X, 3);
       X.G.hp = 2; X.G.combo = 4; X.G.qWrong = 1; X.G.stats = {};
       X.G.round = X.makeRound({ words: ws, mode:'battle' });
-      X.G.lastWordsRef = ws;
-      X.startCheer(2);
-      const c = X.G.cheer, qz = c.quiz;
-      assert.ok(qz, 'cheer 结算页应挂上 mini quiz');
+      const v = clearHost(X, getNow, ws), qz = v.quiz;
+      assert.ok(qz, 'clear 结算页应挂上 mini quiz');
       assert.strictEqual(qz.round.mode, 'mini');
       assert.strictEqual(qz.cur, ws[0], '首个待答词');
       assert.ok(X.Store.data[ws[0].w].due <= getNow(), '种子词应处于到期状态');
 
-      X.miniTap(c, ws[0]);
+      X.miniTap(v, ws[0]);
       assert.strictEqual(qz.resolved[ws[0].w], 'ok', '点对记为已解决');
       assert.strictEqual(qz.answered, 1);
       assert.strictEqual(qz.cur, ws[1], '点对后推进到下一个未解决词');
@@ -74,13 +82,11 @@ module.exports = {
 
     ['miniTap 点错：不 retire 任何词、游标不动、正确卡金边、重给兜底时间', () => {
       const { X, getNow } = harness.load();
-      X.Store.data = {}; X.G.soundOn = false;
-      const ws = miniWords(X, 3); seedSeen(X, getNow, ws);
-      X.G.hp = 1; X.G.lastWordsRef = ws;
-      X.startCheer(2);
-      const c = X.G.cheer, qz = c.quiz;
-      X.miniTick(c, 3.5);                        // 先累计一点兜底时间，验证点错会重置
-      X.miniTap(c, ws[2]);                       // 误点干扰卡（不是当前待答词）
+      const ws = miniWords(X, 3);
+      X.G.hp = 1;
+      const v = clearHost(X, getNow, ws), qz = v.quiz;
+      X.miniTick(v, 3.5);                        // 先累计一点兜底时间，验证点错会重置
+      X.miniTap(v, ws[2]);                       // 误点干扰卡（不是当前待答词）
       assert.strictEqual(qz.resolved[ws[2].w], undefined, '点错不得把被点的干扰卡标记为已解决');
       assert.strictEqual(qz.resolved[ws[0].w], undefined, '被问的词必须仍然待答');
       assert.strictEqual(qz.cur, ws[0], '游标不动：点错绝不能跳过这次检索练习');
@@ -100,7 +106,7 @@ module.exports = {
       assert.notStrictEqual(X.G.state, 'remedy', '点错不进补救');
       assert.notStrictEqual(X.G.state, 'gameover', '点错不进失败');
       // 之后仍能把当前词点对
-      X.miniTap(c, ws[0]);
+      X.miniTap(v, ws[0]);
       assert.strictEqual(qz.resolved[ws[0].w], 'ok');
       assert.strictEqual(qz.cur, ws[1]);
       assert.strictEqual(qz.hint, null, '推进游标后清掉金边提示');
@@ -108,15 +114,13 @@ module.exports = {
 
     ['miniTick 6s 兜底：先高亮正确卡再跳过，且不记 correct', () => {
       const { X, getNow } = harness.load();
-      X.Store.data = {}; X.G.soundOn = false;
-      const ws = miniWords(X, 3); seedSeen(X, getNow, ws);
-      X.G.lastWordsRef = ws; X.G.hp = 2;
-      X.startCheer(2);
-      const c = X.G.cheer, qz = c.quiz;
-      X.miniTick(c, 5.9);
+      const ws = miniWords(X, 3);
+      X.G.hp = 2;
+      const v = clearHost(X, getNow, ws), qz = v.quiz;
+      X.miniTick(v, 5.9);
       assert.strictEqual(qz.resolved[ws[0].w], undefined, '未到 6s 不该跳过');
       assert.strictEqual(qz.cur, ws[0]);
-      X.miniTick(c, 0.2);
+      X.miniTick(v, 0.2);
       assert.strictEqual(qz.resolved[ws[0].w], 'skip', '6s 无操作 → 兜底跳过');
       assert.strictEqual(qz.hint, ws[0].w, '兜底必须自动高亮正确卡');
       assert.ok(qz.hintT > 0, '兜底有展示拍，不能一帧静默跳过');
@@ -128,79 +132,195 @@ module.exports = {
       assert.strictEqual(e.stage, 1, '兜底不改熟练度');
       assert.strictEqual(qz.round.stats[ws[0].w], undefined, '兜底不进内核逐词统计');
       assert.strictEqual(X.G.hp, 2, '兜底不写 HP');
-      for (let i = 0; i < 20 && qz.hintT > 0; i++) X.miniTick(c, 0.1);   // 展示拍恰好走完
+      for (let i = 0; i < 20 && qz.hintT > 0; i++) X.miniTick(v, 0.1);   // 展示拍恰好走完
       assert.strictEqual(qz.hintT, 0, '展示拍走完');
       assert.strictEqual(qz.cur, ws[1], '展示拍结束后推进到下一个词');
       assert.strictEqual(qz.hint, null);
       assert.strictEqual(qz.timeout, 0, '每词重新计 6s');
-      X.miniTick(c, 5.9);
+      X.miniTick(v, 5.9);
       assert.strictEqual(qz.resolved[ws[1].w], undefined, '下一个词的 6s 需重新累计');
       assert.ok(!qz.done);
     }],
 
-    ['cheer 接入：答完自动前进、全程不掉血；完全不动手也会被 mini 逐词兜底送走', () => {
-      const { X, getNow } = harness.load();
-      X.Store.data = {}; X.G.soundOn = false;
-      const ws = miniWords(X, 3); seedSeen(X, getNow, ws);
-      X.G.hp = 3; X.G.maxHp = 3; X.G.lastWordsRef = ws;
-      X.startCheer(2);
-      const c = X.G.cheer, qz = c.quiz;
-      for (let i = 0; i < 5 && qz.cur; i++) X.miniTap(c, qz.cur);
-      assert.strictEqual(qz.done, true, '三个词全部点对');
-      assert.strictEqual(qz.answered, 3);
-      assert.strictEqual(c.spoken, 3, '朗读计数与已解决词数同步（endT 兜底读它）');
-      // RULING T7-7 之后的收页节奏：答完也要停满 endT（4.2s）才前进，所以留够帧数（7s）
-      for (let i = 0; i < 140 && X.G.state === 'cheer'; i++) X.update(0.05, 0.05);
-      assert.notStrictEqual(X.G.state, 'cheer', 'mini 答完后庆祝页应自动前进');
-      assert.strictEqual(X.G.state, 'advance');
-      assert.strictEqual(X.G.cheer, null);
-      assert.strictEqual(X.G.cheerRects.length, 0);
-      assert.strictEqual(X.G.hp, 3, 'cheer 全程不掉血');
-
-      // 空词表也不卡：quiz 直接 done，页面按兜底前进
-      const h2 = harness.load(); h2.X.G.soundOn = false;
-      h2.X.G.lastWordsRef = []; h2.X.startCheer(1);
-      assert.strictEqual(h2.X.G.cheer.quiz.done, true, '无词时 mini 轮应为空且已完成');
-      for (let i = 0; i < 40 && h2.X.G.state === 'cheer'; i++) h2.X.update(0.05, 0.05);
-      assert.notStrictEqual(h2.X.G.state, 'cheer', '零词庆祝页不得卡住');
-
-      // 一个都不点：mini 自己的「6s 无操作 → 1.5s 高亮 → 下一词」兜底逐词推进，
-      // 三个词全部走完才收页（被动节奏 3×(6+1.5)+0.9 ≈ 23.4s），绝不把孩子留在庆祝页。
-      const h3 = harness.load(); h3.X.G.soundOn = false;
-      const ws3 = miniWords(h3.X, 3);
-      h3.X.Store.data = {}; seedSeen(h3.X, h3.getNow, ws3);
-      h3.X.G.hp = 2; h3.X.G.lastWordsRef = ws3;
-      h3.X.startCheer(3);
-      const c3 = h3.X.G.cheer;
-      for (let i = 0; i < 100; i++) h3.X.update(0.05, 0.05);     // 5s：已过 endT(4.2s)，第一个词还在等点击
-      assert.strictEqual(h3.X.G.state, 'cheer', 'mini 进行中不被固定时长提前收页，否则复习词永远等不到点击');
-      assert.strictEqual(c3.quiz.resolved[ws3[0].w], undefined, '6s 未到，第一个词还不该被兜底');
-      for (let i = 0; i < 900 && h3.X.G.state === 'cheer'; i++) h3.X.update(0.05, 0.05);
-      assert.notStrictEqual(h3.X.G.state, 'cheer', '无操作时庆祝页必须自动前进');
-      assert.strictEqual(c3.spoken, 3, '三个词必须全部走完（被动兜底不是提前切页）');
-      assert.strictEqual(h3.X.G.hp, 2, '被动兜底同样不掉血');
-    }],
-
-    // 用户试玩反馈（Chromium 实测两次）：打完怪兽后庆祝页三个单词只复读了一两个。
-    // 根因是 case 'cheer' 的 `c.t >= c.endT + 6` 硬断（3 词 endT=4.2s → 10.2s）：
-    // 被动节奏是「播一词 → 6s 无操作 → 1.5s 高亮 → 下一词」，3 个词要 22s+，10.2s 就把后面的词掐掉
-    // （实测第 1、2 词读完，第 3 词永不出声）。硬断必须只在 mini 真正停摆时生效。
-    ['cheer 被动停留：三个词必须全部读出，且读完仍会自动前进（绝不卡住）', async () => {
+    // ===== cheer 连读（2026-12-09 用户裁定：庆祝页不再考孩子）=====
+    // 起因：用户 Chrome 实测「说完 great job Bobby 后说了一个单词就像卡住了一样」。
+    // 浏览器取证：每个词读完有整整 6.0s 无声无变化（MINI_TIMEOUT 兜底），全程 27s。
+    // 现在：表扬语 → 三个词连读（CHEER_GAP 间隔）→ 停 CHEER_END_BEAT → 进下一只；点卡只排队重听。
+    ['cheer 连读：表扬语后三个词按顺序紧接读完（无 6s 死寂），读完自动进下一只', async () => {
       const h = harness.load(); const { X } = h;
       X.Store.data = {};
       const ws = miniWords(X, 3); seedSeen(X, h.getNow, ws);
       X.G.hp = X.G.maxHp; X.G.lastWordsRef = ws;
       X.startCheer(3);
-      h.audioLog.length = 0;            // startMini 会为判定集预取音频，那不是"读给孩子听"，必须排除
-      const seen = new Set();
-      for (let i = 0; i < 1400 && X.G.state === 'cheer'; i++){
+      h.audioLog.length = 0;            // startCheer 会预取三个词的音频（new Audio），那不是"读给孩子听"
+      const t0 = h.getNow();
+      const plays = [];
+      let seenLen = 0;
+      for (let i = 0; i < 400 && X.G.state === 'cheer'; i++){
         X.update(0.05, 0.05);
-        await h.advance(50);          // 冲刷微任务 + 音频桩 onended：Pron 的 enqueue 走 Promise 链
-        heardSlugs(h.audioLog).forEach(s => seen.add(s));
+        await h.advance(50);            // 冲刷微任务 + 音频桩 onended：Pron 的 enqueue 走 Promise 链
+        const fresh = h.audioLog.slice(seenLen); seenLen = h.audioLog.length;
+        fresh.forEach(src => plays.push([h.getNow() - t0, heardSlugs([src])[0]]));
       }
-      ws.forEach(w => assert.ok(seen.has(slug(w.w)),
-        '被动停留也必须读出 ' + w.w + '，实际只读到 [' + [...seen].join(',') + ']'));
-      assert.notStrictEqual(X.G.state, 'cheer', '三个词读完必须自动前进（绝不卡住）');
+      assert.ok(/^great-job/.test(plays[0][1]), '第一句必须是表扬语，实际 ' + plays[0][1]);
+      assert.deepStrictEqual(plays.slice(1).map(p => p[1]), ws.map(w => slug(w.w)),
+        '三个词必须按顺序连读，实际 ' + plays.map(p => p[1]).join(','));
+      for (let i = 1; i < plays.length; i++){
+        const gap = plays[i][0] - plays[i-1][0];
+        assert.ok(gap <= 1500, '第 ' + (i+1) + ' 句距上一句 ' + gap + 'ms，必须紧接（6s 死寂正是用户报的"卡住"）');
+      }
+      assert.strictEqual(X.G.state, 'advance', '读完必须自动前进');
+      assert.ok(h.getNow() - t0 <= 9000, '全程必须 ≤9s（实测 ' + (h.getNow() - t0) + 'ms；旧的点卡答题要 27s）');
+      assert.strictEqual(X.G.hp, X.G.maxHp, '连读不掉血');
+      assert.strictEqual(X.G.cheer, null);
+      assert.strictEqual(X.G.cheerRects.length, 0);
+    }],
+
+    ['cheer 连读：卡片高亮跟着朗读走（c.reading 依次是三个词）', async () => {
+      const h = harness.load(); const { X } = h;
+      X.Store.data = {};
+      const ws = miniWords(X, 3); seedSeen(X, h.getNow, ws);
+      X.G.hp = X.G.maxHp; X.G.lastWordsRef = ws;
+      X.startCheer(3);
+      const seq = [];
+      for (let i = 0; i < 400 && X.G.state === 'cheer'; i++){
+        X.update(0.05, 0.05);
+        await h.advance(50);
+        const r = X.G.cheer && X.G.cheer.reading;
+        if (r && seq[seq.length - 1] !== r.w) seq.push(r.w);
+      }
+      assert.deepStrictEqual(seq, ws.map(w => w.w), '高亮必须逐词推进，实际 ' + seq.join(','));
+    }],
+
+    ['cheer 点卡：排队重听该词，不改连读进度、不判题、不写 SRS、不掉血', async () => {
+      const h = harness.load(); const { X } = h;
+      X.Store.data = {};
+      const ws = miniWords(X, 3); seedSeen(X, h.getNow, ws);
+      X.G.hp = X.G.maxHp; X.G.lastWordsRef = ws;
+      X.startCheer(3);
+      h.audioLog.length = 0;                              // 预取的 new Audio 不算"读给孩子听"
+      const heard = new Set();
+      const pump = async (n) => {
+        for (let i = 0; i < n && X.G.state === 'cheer'; i++){
+          X.update(0.05, 0.05); await h.advance(50);
+          heardSlugs(h.audioLog).forEach(s => heard.add(s));
+        }
+      };
+      for (let i = 0; i < 60 && !(X.G.cheer && X.G.cheer.readIdx === 1); i++) await pump(1);
+      assert.strictEqual(X.G.cheer.readIdx, 1, '第一个词应已开口');
+      X.render();
+      const rect = X.G.cheerRects[2];                       // 点第 3 张（此刻连读还在第 1 个词）
+      const before = JSON.stringify(X.Store.data[ws[2].w]);
+      X.onPointer(rect.x + rect.w/2, rect.y + rect.h/2);
+      assert.strictEqual(X.G.state, 'cheer', '点卡不得跳页');
+      assert.strictEqual(X.G.cheer.readIdx, 1, '点卡不改变连读进度');
+      assert.strictEqual(X.G.cheer.replay, ws[2], '被点的词进入重听队列');
+      await pump(400);
+      ws.forEach(w => assert.ok(heard.has(slug(w.w)),
+        '点卡后三个词仍必须全部读出，实际只读到 [' + [...heard].join(',') + ']'));
+      assert.strictEqual(JSON.stringify(X.Store.data[ws[2].w]), before, '点卡不写 SRS（庆祝页不考孩子）');
+      assert.strictEqual(X.G.hp, X.G.maxHp, '点卡不掉血');
+      assert.strictEqual(X.G.state, 'advance');
+    }],
+
+    ['cheer 关声音也必须逐词推进并自动前进（不依赖音频）', () => {
+      const { X } = harness.load();
+      X.Store.data = {}; X.G.soundOn = false;
+      const ws = miniWords(X, 3);
+      X.G.hp = X.G.maxHp; X.G.lastWordsRef = ws;
+      X.startCheer(2);
+      const c = X.G.cheer;
+      for (let i = 0; i < 200 && X.G.state === 'cheer'; i++) X.update(0.05, 0.05);
+      assert.strictEqual(X.G.state, 'advance');
+      assert.strictEqual(c.spoken, 3, '三个词都被读过一遍（高亮走完）');
+      assert.strictEqual(X.G.hp, X.G.maxHp);
+    }],
+
+    ['cheer 零词表也不卡住', () => {
+      const { X } = harness.load(); X.G.soundOn = false;
+      X.G.lastWordsRef = []; X.startCheer(1);
+      for (let i = 0; i < 200 && X.G.state === 'cheer'; i++) X.update(0.05, 0.05);
+      assert.strictEqual(X.G.state, 'advance', '零词庆祝页不得卡住');
+    }],
+
+    ['cheer 音频彻底卡死（isBusy 永真）也必须在停摆兜底后离页', () => {
+      const { X, sandbox } = harness.load();
+      X.Store.data = {};
+      const ws = miniWords(X, 3);
+      X.G.hp = X.G.maxHp; X.G.lastWordsRef = ws;
+      X.startCheer(2);
+      sandbox.speechSynthesis.speaking = true;   // 浏览器 TTS 状态卡死 → Pron.isBusy() 永真，连读永不推进
+      for (let i = 0; i < 600 && X.G.state === 'cheer'; i++) X.update(0.05, 0.05);
+      assert.strictEqual(X.G.state, 'advance', '停摆兜底必须把页面送走（不得永久卡在庆祝页）');
+    }],
+
+    ['cheer 读完也要停满 endT 与尾部停留；空白点击仍能立刻跳过', () => {
+      const { X } = harness.load();
+      X.Store.data = {}; X.G.soundOn = false;
+      const ws = miniWords(X, 3);
+      X.G.hp = X.G.maxHp; X.G.lastWordsRef = ws;
+      X.startCheer(2);
+      const c = X.G.cheer;
+      assert.strictEqual(c.endT, 0.9 + 3 * 0.9 + 0.6);
+      for (let i = 0; i < 40; i++) X.update(0.05, 0.05);      // 2s：三个词已读完，但 endT(4.2s) 未到
+      assert.strictEqual(c.spoken, 3, '三个词在 2s 内读完');
+      assert.strictEqual(X.G.state, 'cheer', '读完也必须停满 endT（星幅停留）');
+      for (let i = 0; i < 200 && X.G.state === 'cheer'; i++) X.update(0.05, 0.05);
+      assert.strictEqual(X.G.state, 'advance');
+
+      // 空白点击仍是这个页面主动的出口（不受 endT 门槛影响）
+      const h2 = harness.load(); h2.X.G.soundOn = false;
+      const ws2 = miniWords(h2.X, 3);
+      h2.X.G.lastWordsRef = ws2; h2.X.startCheer(1);
+      for (let i = 0; i < 15; i++) h2.X.update(0.05, 0.05);   // 0.75s：过 0.4 命中门槛
+      h2.X.render();
+      assert.strictEqual(h2.X.G.cheerRects.length, 3, '3 张卡片的命中矩形');
+      const wr = h2.X.G.cheerRects[0];
+      h2.X.onPointer(wr.x + wr.w/2, wr.y - 40);
+      assert.strictEqual(h2.X.G.state, 'advance', '空白点击必须仍能立刻跳过庆祝页');
+      assert.strictEqual(h2.X.G.cheer, null);
+    }],
+
+    // 2026-12-09 浏览器取证（真实 Chromium + 真实 mp3）：庆祝页全程 6.6s，但第 2 个词开口时
+    // c.t 已经 4.38s > endT(4.2s)，旧 drawCheer 的 out=(endT-t)/0.32 把整层淡成透明 ——
+    // 截图里卡片、横幅、"LISTEN · TAP A WORD" 全部消失，画面只剩奥特曼却还在念单词。
+    // 音频桩默认 600ms 永远撞不到这一刻，所以用例把文件长度调成真实表扬语的量级。
+    ['cheer 长音频：最后一个词读完之前整层不得淡出（卡片必须一直看得见）', async () => {
+      const h = harness.load(); const { X } = h;
+      X.Store.data = {};
+      const ws = miniWords(X, 3); seedSeen(X, h.getNow, ws);
+      X.G.hp = X.G.maxHp; X.G.lastWordsRef = ws;
+      h.setAudioMs(2100);                          // 真实 great-job-bobby.mp3 ≈2.1s
+      X.startCheer(3);
+      const c = X.G.cheer;
+      let overruns = 0, faded = 0;
+      for (let i = 0; i < 500 && X.G.state === 'cheer'; i++){
+        X.update(0.05, 0.05);
+        await h.advance(50);
+        if (X.G.cheer && X.G.cheer.readIdx < ws.length && c.t > c.endT){
+          overruns++;
+          if (X.cheerFade(c) < 0.9) faded++;
+        }
+      }
+      assert.ok(overruns > 0, '用例必须覆盖到「朗读未完但 c.t 已过 endT」这一刻，实际 0 帧');
+      assert.strictEqual(faded, 0, overruns + ' 帧里淡出 ' + faded + ' 帧：读完前淡出＝空画面还在出声');
+      assert.strictEqual(c.readIdx, ws.length, '三个词都要读完');
+    }],
+
+    ['cheerFade：读完才淡出，淡出只占尾部停留的最后 0.32s', () => {
+      const { X } = harness.load();
+      X.Store.data = {}; X.G.soundOn = false;
+      X.G.hp = X.G.maxHp; X.G.lastWordsRef = miniWords(X, 3);
+      X.startCheer(3);
+      const c = X.G.cheer;
+      c.t = 99; c.readIdx = 0;
+      assert.strictEqual(X.cheerFade(c), 1, '没读完就不该淡，t 多大都一样');
+      c.readIdx = c.words.length; c.doneT = 0;
+      assert.strictEqual(X.cheerFade(c), 1, '刚读完仍满画面（CHEER_END_BEAT=1s 的停留是给孩子看的）');
+      c.doneT = 1.0 - 0.16;                        // 尾部停留只剩 0.16s → 淡到一半
+      assert.ok(Math.abs(X.cheerFade(c) - 0.5) < 1e-9, '实际 ' + X.cheerFade(c));
+      c.doneT = 1.0;
+      assert.strictEqual(X.cheerFade(c), 0);
     }],
 
     ['clear 接入：mini 不挡退出按钮、不自动跳转、答对走内核', () => {
@@ -289,18 +409,17 @@ module.exports = {
 
     ['soundOn 时点错：重播被问的词而不是被误点的卡', async () => {
       const h = harness.load(); const X = h.X;
-      X.Store.data = {}; X.G.soundOn = true;
-      const ws = miniWords(X, 3); seedSeen(X, h.getNow, ws);
-      X.G.lastWordsRef = ws;
-      X.startCheer(2);
+      const ws = miniWords(X, 3);
+      const v = clearHost(X, h.getNow, ws);
+      X.G.soundOn = true;
       X.Pron.stop();                             // 掐掉庆祝语排队，只观察作答音频
       h.audioLog.length = 0;
-      X.miniTap(X.G.cheer, ws[2]);               // 误点第 3 张
+      X.miniTap(v, ws[2]);                       // 误点第 3 张
       await h.advance(0);
       const heard = h.audioLog.join(',');
       assert.ok(new RegExp(ws[0].w + '\\.mp3').test(heard), '点错应重播当前被问的词');
       assert.ok(!new RegExp(ws[2].w + '\\.mp3').test(heard), '点错不该把误点的词当成作答播出');
-      assert.strictEqual(X.G.cheer.quiz.cur, ws[0], '重播后游标仍是原词');
+      assert.strictEqual(v.quiz.cur, ws[0], '重播后游标仍是原词');
     }],
 
     ['选关页到期数走缓存，但播种与显式刷新都能对齐真值（Task 6 review 修补）', () => {
@@ -330,9 +449,9 @@ module.exports = {
         for (const [x, y] of pts) assert.ok(Number.isFinite(x) && Number.isFinite(y), 'HUD/卡片坐标不得为 NaN/Infinity');
         pts.length = 0;
       };
-      // 结算页（含 HUD 的 cheer 分支）
+      // 结算页（含 HUD 的 cheer 分支）：连读走到第 2 个词，高亮分支也要过一遍
       X.G.lastWordsRef = ws; X.startCheer(2);
-      X.miniTap(X.G.cheer, ws[0]); X.miniTap(X.G.cheer, ws[2]); X.miniTick(X.G.cheer, 6);
+      for (let i = 0; i < 30; i++) X.update(0.05, 0.05);
       X.render(); finite();
       // 通关页
       X.G.levelWords = ws.slice(); X.showClear(); X.miniTap(X.G.clear, ws[0]); X.render(); finite();
@@ -348,18 +467,16 @@ module.exports = {
 
     ['兜底展示拍内的点击：只重听，不判题、不打断高亮、不重复计答', () => {
       const { X, getNow } = harness.load();
-      X.Store.data = {}; X.G.soundOn = false;
-      const ws = miniWords(X, 3); seedSeen(X, getNow, ws);
-      X.G.lastWordsRef = ws; X.G.hp = 3;
-      X.startCheer(2);
-      const c = X.G.cheer, qz = c.quiz;
-      X.miniTick(c, 6.2);                          // 第一个词 6s 兜底：skip + 1.5s 展示拍
+      const ws = miniWords(X, 3);
+      X.G.hp = 3;
+      const v = clearHost(X, getNow, ws), qz = v.quiz;
+      X.miniTick(v, 6.2);                          // 第一个词 6s 兜底：skip + 1.5s 展示拍
       assert.strictEqual(qz.resolved[ws[0].w], 'skip');
       assert.strictEqual(qz.hintT, 1.5, '展示拍刚开始');
       assert.strictEqual(qz.answered, 1);
       const before = X.Store.data[ws[0].w];
       const seen0 = before.seen, ok0 = before.ok, due0 = before.due;
-      X.miniTap(c, ws[1]);                         // 展示拍里误点另一张（此刻问的还是已跳过的 ws[0]）
+      X.miniTap(v, ws[1]);                         // 展示拍里误点另一张（此刻问的还是已跳过的 ws[0]）
       assert.strictEqual(qz.hintT, 1.5, '点击绝不能抹掉兜底高亮展示拍（spec 4.4 第 3 条）');
       assert.strictEqual(qz.cur, ws[0], '游标仍是展示中的词');
       assert.strictEqual(qz.resolved[ws[1].w], undefined, '被误点的卡不判题');
@@ -372,16 +489,16 @@ module.exports = {
       assert.strictEqual(X.Store.data[ws[1].w].seen, 1, '被误点的卡不该被记 SRS');
       assert.strictEqual(Object.keys(qz.round.stats).length, 0, '展示拍内不得进内核逐词统计');
       assert.strictEqual(X.G.hp, 3, '不掉血');
-      for (let i = 0; i < 16 && qz.hintT > 0; i++) X.miniTick(c, 0.1);
+      for (let i = 0; i < 16 && qz.hintT > 0; i++) X.miniTick(v, 0.1);
       assert.strictEqual(qz.hintT, 0, '展示拍正常走完');
       assert.strictEqual(qz.cur, ws[1], '展示拍结束后只推进一次');
       assert.strictEqual(qz.answered, 1, '同一个词不得被兜底两次');
-      X.miniTap(c, ws[1]);                         // 推进后这个词仍可正常判题
+      X.miniTap(v, ws[1]);                         // 推进后这个词仍可正常判题
       assert.strictEqual(qz.resolved[ws[1].w], 'ok');
       assert.strictEqual(X.Store.data[ws[1].w].ok, 2);
       // 答过的卡再点 = 重听（spec 4.4 第 4 条）：绝不能把当前被问的词判成答错
       assert.strictEqual(qz.cur, ws[2]);
-      X.miniTap(c, ws[0]);
+      X.miniTap(v, ws[0]);
       assert.strictEqual(qz.resolved[ws[2].w], undefined, '重听已答的卡不得判当前词为错');
       assert.strictEqual(qz.round.stats[ws[2].w], undefined, '重听不进当前词的内核统计');
       assert.strictEqual(X.Store.data[ws[2].w].seen, 1, '重听不写当前词的 SRS');
@@ -480,35 +597,6 @@ module.exports = {
       assert.strictEqual(X.G.hp, 0, '补救页不回血不扣血');
     }],
 
-    ['cheer 答得再快也要停满 endT：星幅停留 + 答对后重听窗口', () => {
-      const { X, getNow } = harness.load();
-      X.Store.data = {}; X.G.soundOn = false;
-      const ws = miniWords(X, 3); seedSeen(X, getNow, ws);
-      X.G.hp = 3; X.G.maxHp = 3; X.G.lastWordsRef = ws;
-      X.startCheer(2);
-      const c = X.G.cheer;
-      assert.strictEqual(c.endT, 0.9 + 3 * 0.9 + 0.6);
-      while (c.quiz.cur) X.miniTap(c, c.quiz.cur);   // 一帧内全部点对（最快通关）
-      assert.strictEqual(c.quiz.done, true);
-      for (let i = 0; i < 40; i++) X.update(0.05, 0.05);   // 2s < endT(4.2s)
-      assert.strictEqual(X.G.state, 'cheer', '答完也必须等满 endT，否则重听窗口被砍到 ~0.9s');
-      assert.strictEqual(X.G.hp, 3);
-      for (let i = 0; i < 120 && X.G.state === 'cheer'; i++) X.update(0.05, 0.05);
-      assert.strictEqual(X.G.state, 'advance', '停满 endT 后应自动前进');
-      assert.strictEqual(X.G.cheer, null);
-      // 空白点击仍是这个页面主动的出口（不受 endT 门槛影响）
-      const h2 = harness.load(); h2.X.G.soundOn = false;
-      const ws2 = miniWords(h2.X, 3); seedSeen(h2.X, h2.getNow, ws2);
-      h2.X.G.lastWordsRef = ws2; h2.X.startCheer(1);
-      for (let i = 0; i < 15; i++) h2.X.update(0.05, 0.05);   // 0.75s：过 0.4 命中门槛，远未到 endT
-      h2.X.render();
-      assert.strictEqual(h2.X.G.cheerRects.length, 3, '3 张卡片的命中矩形');
-      const wr = h2.X.G.cheerRects[0];                        // 卡片上沿之外、字幕之下的空白处
-      h2.X.onPointer(wr.x + wr.w/2, wr.y - 40);
-      assert.strictEqual(h2.X.G.state, 'advance', '空白点击必须仍能立刻跳过庆祝页');
-      assert.strictEqual(h2.X.G.cheer, null);
-    }],
-
     ['drawHud 复习贴纸星行：极窄视口下步长被 clamp，绝不反向排到屏幕外', () => {
       const { X, sandbox, getNow } = harness.load();
       X.Store.data = {}; X.G.soundOn = false;
@@ -542,27 +630,5 @@ module.exports = {
       }
     }],
 
-    ['cheer 判定集同样受 3 词上限：词表异常时显示与判定分离，集外只重听', () => {
-      const { X, getNow } = harness.load();
-      X.Store.data = {}; X.G.soundOn = false;
-      const ws = miniWords(X, 5); seedSeen(X, getNow, ws);
-      X.G.hp = 3; X.G.lastWordsRef = ws;            // 异常词表（正常是 3 个），上限不能依赖调用方自觉
-      X.startCheer(2);
-      const c = X.G.cheer, qz = c.quiz;
-      assert.strictEqual(c.words.length, 5, '庆祝页仍按词表显示 5 张卡');
-      assert.strictEqual(qz.round.words.length, 3, '判定集恒定 ≤3 词');
-      assert.strictEqual(qz.cur, ws[0]);
-      X.miniTap(c, ws[4]);                          // 集外的卡
-      assert.strictEqual(qz.resolved[ws[4].w], undefined);
-      assert.strictEqual(qz.resolved[ws[0].w], undefined);
-      assert.strictEqual(qz.answered, 0);
-      assert.strictEqual(X.Store.data[ws[4].w].seen, 1);
-      assert.strictEqual(X.Store.data[ws[0].w].seen, 1);
-      assert.strictEqual(Object.keys(qz.round.stats).length, 0);
-      X.miniTap(c, ws[0]);                          // 集内当前词照常判题
-      assert.strictEqual(qz.resolved[ws[0].w], 'ok');
-      assert.strictEqual(qz.answered, 1);
-      assert.strictEqual(qz.round.words.map(w => w.w).join(','), ws.slice(0, 3).map(w => w.w).join(','));
-    }],
   ],
 };

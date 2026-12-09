@@ -225,8 +225,7 @@ module.exports = {
             const o = X.G.options.find(oo => oo.correct && oo.state === 'idle');
             if (o) X.answer(o);
           } else if (X.G.state === 'cheer'){
-            const c = X.G.cheer;
-            if (c && c.quiz && c.quiz.cur) X.miniTap(c, c.quiz.cur);   // 答完只等 endT，不走 6s×词 的兜底
+            // cheer 现在是连读（不再挂 quiz）：soundOn=false 下每 0.6s 过一个词，停满 endT 自动前进
           }
           X.update(0.05, 0.05);
         }

@@ -22,7 +22,7 @@ function extractScript(html){
 // 本次移除 optionCount：恒 3 选项后它只是 `return 3`，函数已删；EXPORTS 里的裸标识符
 // 在对象字面量求值时会 ReferenceError（整份测试全红），所以必须与实现同批摘掉。
 const EXPORTS = '{G,Store,BANK,LEVELS,ALL_WORDS,PALETTES,LEVEL_MONSTERS,REVIEW_STEPS,' +
-  'wordUsable,picKey,artLen,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel,NAMED_LINES}';
+  'wordUsable,picKey,artLen,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,cheerFade,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel,NAMED_LINES}';
 
 function load(opts){
   opts = opts || {};
@@ -34,6 +34,10 @@ function load(opts){
   const FakeDate = function(){ };
   FakeDate.now = () => now;
   const timers = []; let tid = 1; let audioMode = 'ok';
+  // 音频桩的"文件长度"（毫秒）。默认 600 是历史值，绝大多数用例依赖它。
+  // 2026-12-09 追加：真实表扬语 mp3 ≈2.1s，比 600ms 长得多；庆祝页"读完才淡出"的
+  // 回归用例必须能把朗读拖到 c.endT 之后，否则那条路径在沙箱里永远走不到。
+  let audioMs = 600;
   const audioLog = []; const speechLog = [];
 
   // One fake scheduler shared by the sandbox's setTimeout/clearTimeout AND the
@@ -122,7 +126,7 @@ function load(opts){
       this.play=function(){
         if(audioMode==='reject'){ const e=new Error('play not allowed'); e.name='NotAllowedError'; return Promise.reject(e); }
         if(audioMode==='missing'){ sched(()=>{ self.error={code:4}; if(self.onerror) self.onerror(); },50); return Promise.resolve(); }
-        sched(()=>{ if(!self.paused && self.onended) self.onended(); },600); return Promise.resolve();
+        sched(()=>{ if(!self.paused && self.onended) self.onended(); },audioMs); return Promise.resolve();
       };
     },
     requestAnimationFrame:(fn)=>{raf.push(fn);return raf.length;},
@@ -157,7 +161,8 @@ function load(opts){
     X: sandbox.__X, sandbox, storeData, textLog, textState, alphaLog,
     flushClock, advance, setNow:(ms)=>{now=ms;}, getNow:()=>now,
     audioLog, speechLog,
-    setAudioMode:(m)=>{audioMode=m;}, setProtocol:(p)=>{sandbox.location.protocol=p;},
+    setAudioMode:(m)=>{audioMode=m;}, setAudioMs:(ms)=>{audioMs=ms;},
+    setProtocol:(p)=>{sandbox.location.protocol=p;},
     reload:()=>load(opts),
   };
 }

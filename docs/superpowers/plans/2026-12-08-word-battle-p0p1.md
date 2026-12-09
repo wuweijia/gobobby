@@ -939,6 +939,10 @@ git commit -m "feat: 加今日复习入口与无惩罚 review 复习模式"
 
 ### Task 7: cheer / clear / remedy 改主动检索 mini quiz
 
+> **已被后续修订覆盖（2026-12-09）**：本 Task 的 cheer 部分（`startCheer` 挂 `quiz`、`miniTick(c, …)`、
+> `c.t >= c.endT + 6` 硬兜底）已作废——庆祝页改成三词连读，不再答题，见 spec §4.4 的「后续修订」。
+> clear / remedy 两步仍按本 Task 执行。下面 Step 3 与 Interfaces 里的 cheer 条款只作历史记录。
+
 **Files:**
 - Modify: `index.html`（`startCheer` 2712、`showClear` 2740、`beginRemedy` 2620、对应 `update` 分支 5204/5220/5236、`onPointer` 5412/5436）
 - Test: `tests/mini.test.js`
