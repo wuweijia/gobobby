@@ -35,7 +35,29 @@
 
 ### 4.1 标题页（`drawTitle`，`:5375`）
 
-主标题 `ULTRA WORD BATTLE` **保留**（品牌名不被单个用户吃掉），其下新增副标题
+> **后续修订（2026-12-09，用户裁定）：本节原裁定作废。**
+> 原裁定「主标题 `ULTRA WORD BATTLE` 保留（品牌名不被单个用户吃掉）」由用户在同日
+> 明确撤销，改为把大标题换成给孩子的加油语。四个落点一起改，缺一处就是两个品牌并存：
+>
+> | 落点 | 改前 | 改后 |
+> |---|---|---|
+> | 画面大标题 `titleText`（`:5564`） | `ULTRA WORD BATTLE` | `GO BOBBY` |
+> | `<title>`（`:15`，浏览器标签页） | `Ultraman Word Battle` | `GO Bobby` |
+> | `apple-mobile-web-app-title`（`:8`，iPad 主屏） | `Word Battle` | `GO Bobby` |
+> | `manifest.json` 的 `name` / `short_name` | `Ultraman Word Battle` / `Word Battle` | 均为 `GO Bobby` |
+>
+> 大小写分工：画面用全大写（沿用 `fitFontSize` + 900 字重的描边大字排版，无大小写敏感
+> 逻辑），系统入口名用 `GO Bobby` 首字母大写。副行 `Speak · Aim · Defeat the Monster!`
+> 与 `{name}'s Word Battle` **不动**——后者是「谁的游戏」，前者是玩法说明，两行各司其职。
+> 旧品牌串必须在画面彻底退场（`tests/name.test.js` 钉住），否则与 `Bobby's Word Battle`
+> 上下两行大字打架。
+>
+> 排版风险已实测：大标题画在 `ctx.translate(W/2, cy)` 块内（`:5560`），harness 不建模
+> transform，故测试改钉「居中绘制 + 实测宽度 ≤ `fitFontSize` 的 0.90W 安全带宽」；真机
+> Chromium 在 360x691 / 768x1024 / 618x738 / 844x390 四档实测 `GO BOBBY` 宽度均远小于
+> 0.90W，无需收缩到 12px 地板，无切边。
+
+主标题其下新增副标题
 `{name}'s Word Battle`，`fitFontSize(text, W*0.80, min(20*S, W*0.045), 800)`
 （基线字号与宽度上限按实现口径修正，见 §9）。
 

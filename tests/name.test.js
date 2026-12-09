@@ -65,6 +65,19 @@ module.exports = {
         assert.ok(left >= 0 && left + r.w <= 360, JSON.stringify(r.t) + ' 占位越屏');
       };
       let f = frame(() => { X.G.state = 'title'; });
+      // 2026-12-09 用户裁定：大标题改成给孩子的加油语（原「品牌名不被单个用户吃掉」的裁定作废，
+      // 见 spec 2026-12-09-bobby-personalization §标题）。副行 Speak·Aim 与 {name}'s Word Battle 不动。
+      // 大标题画在 ctx.translate(W/2, cy) 块内（index.html:5560-5574，fillText 的 x 记为 0），
+      // harness 不建模 transform，故不能走下面 centered 的屏内占位判定（同因见 index.html:5583
+      // 副标题改用绝对坐标的注释）。改钉两件事：居中绘制 + 实测宽度不超过 fitFontSize 的
+      // 0.90W 安全带宽（index.html:5565）；沙箱 measureText = 字符数 × 10，一旦超过该带宽，
+      // 真机只能靠 12px 地板收缩，仍有被屏幕左右缘切边的风险。
+      const title = f.find(r => r.t === 'GO BOBBY');
+      assert.ok(title, '文字未画出');
+      assert.strictEqual(title.align, 'center', '大标题必须居中');
+      assert.strictEqual(title.baseline, 'middle', '大标题必须 middle');
+      assert.ok(title.w <= 360 * 0.90, `大标题占位宽 ${title.w} 超过 0.90W 安全带宽`);
+      assert.ok(!f.some(r => r.t === 'ULTRA WORD BATTLE'), '旧品牌名必须彻底退场，否则两行大字打架');
       centered(f.find(r => r.t === "Bobby's Word Battle"));
       X.startSelectedLevel(0);
       // HUD 名字标签刻意右对齐（对齐胶囊右缘），只验它没被屏幕右缘切掉
