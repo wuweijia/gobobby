@@ -50,7 +50,7 @@ module.exports = {
       assert.ok(rv.queue.every(g => g.length <= 3), '每组不超过 3 词');
       assert.strictEqual(X.G.state, 'play', '复习复用 play 壳');
       assert.strictEqual(X.G.monster, null, '复习壳不建怪兽');
-      assert.ok(X.G.options.length >= 1 && X.G.options.length <= 3, '选项数 ≤3');
+      assert.strictEqual(X.G.options.length, 3, '复习同样恒 3 张卡（2 张 = 抛硬币）');
 
       // 答错：不扣 HP、不进战斗失败态、SRS stage 不降级
       const bad = X.G.options.find(o => !o.correct);

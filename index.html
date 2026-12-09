@@ -1262,13 +1262,16 @@ function makeRound(cfg){
   };
 }
 
-// 出一题：按自适应选项数取干扰，opts 带 correct 标记；battle 保留 3 选项上限
+// 出一题：恒 3 选项，干扰按熟练度上下行；battle/review/mini 共用
 function roundQuestion(round, basePool){
   const word = round.words[Math.min(round.idx, round.words.length - 1)];
   const base = (basePool && basePool.length >= 6) ? basePool : ALL_WORDS.filter(wordUsable);
-  const n = optionCount(word);
-  const opts = shuffle([word].concat(pickDecoys(word, base, n - 1)));
-  return { word, opts };
+  const e = Store.data[word.w];
+  const far = !e || e.stage === 0;                        // 新词 → 跨组远邻
+  let decoys = pickDecoys(word, base, OPTION_COUNT - 1, far);
+  // 本关词池被硬约束（同图/包含词）掏空时退回全词库重取：宁可跨关卡借干扰，也不能出 2 张卡的抛硬币题
+  if (decoys.length < OPTION_COUNT - 1) decoys = pickDecoys(word, ALL_WORDS.filter(wordUsable), OPTION_COUNT - 1, far);
+  return { word, opts: shuffle([word].concat(decoys)) };
 }
 
 // 结算一次作答：更新内核数据 + 写 SRS，返回表现层要消费的结果
@@ -2852,28 +2855,31 @@ const GROUP_OF = (() => {
   return m;
 })();
 
-// 干扰项评分：硬约束用 -Infinity 排除，软约束加权。同组权重最高（真正的辨义训练）。
-function decoyScore(word, x){
+// 干扰项评分：硬约束用 -Infinity 排除，软约束加权。
+// far=false（熟练词）→ 同组权重最高，做真正的辨义训练（spec 4.2 的"上行"）。
+// far=true（新词/stage0）→ 同组反向扣分，跨组远邻优先：图分属不同语义场，靠画面就能选对，
+// 这是把"选项数降到 2"那套信心保护换过来的代价补偿（2 选项 = 50% 蒙对，且蒙对照样推 stage）。
+function decoyScore(word, x, far){
   if (x.w === word.w) return -Infinity;
   if (picKey(x) === picKey(word)) return -Infinity;
   if (word.w.includes(x.w) || x.w.includes(word.w)) return -Infinity;
   let s = 0;
-  if (GROUP_OF[x.w] && GROUP_OF[x.w] === GROUP_OF[word.w]) s += 3;
+  if (GROUP_OF[x.w] && GROUP_OF[x.w] === GROUP_OF[word.w]) s += far ? -3 : 3;
   if (artLen(x) === artLen(word)) s += 1;
   if (Math.abs(x.w.length - word.w.length) <= 2) s += 0.5;
   return s;
 }
 
-// 自适应选项数：新词/未见过/stage0 → 2 选项（先建信心），熟练词 → 3 选项（上行）
-function optionCount(word){
-  const e = Store.data[word.w];
-  return (!e || e.stage === 0) ? 2 : 3;
-}
+// 题目恒 3 张卡（1 正确 + 2 干扰）。曾经的"新词降 2 选项"已删：3–6 岁认不出时 2 选项等于
+// 抛硬币，而 roundResult → Store.record(advance:true) 会把这次蒙对当成掌握证据推 stage 0→1，
+// 下一题就升回 3 选项并被 SRS 排进 10 分钟以后的长间隔。信心由 far 干扰 + 无限时 +
+// 二次错金边 + 反击后完整重读单词承担，而不是靠少给一张卡。
+const OPTION_COUNT = 3;
 
-function pickDecoys(word, base, n){
+function pickDecoys(word, base, n, far){
   const scored = [];
   for (const x of base){
-    const s = decoyScore(word, x);
+    const s = decoyScore(word, x, far);
     if (s > -Infinity) scored.push({ x, s: s + Math.random() * 0.01 }); // 微噪声打散同分
   }
   scored.sort((a, b) => b.s - a.s);
@@ -3491,13 +3497,11 @@ function answer(opt){
     opt.st = 0;
     opt.shake = 1;
     AudioFX.wrong();
-    if (res.hint === 'glow'){
-      // 同题第二次错：正确卡脉冲发光 + 慢速重读，给台阶而不是直接掉命
-      G.hintGlow = 1.2;
-      if (G.soundOn) speakWord(G.question.word, false);
-    } else if (G.soundOn){
-      Pron.say('Oops, try again!', 'en-US', { rate: 0.82, pitch: 1.1 });
-    }
+    // 答错瞬间刻意不说话：反击在 hitAt=0.58s 命中时会 Pron.say('Ouch!')，而 say 默认先 stop()。
+    // 'Oops, try again!' 实际长 1.489s/0.82 = 1.82s，必然被掐在 32% 处（"Oops, try a—"）；
+    // 同题第二次错时这里播的又是目标单词，被掐掉的正是孩子最该听清的那一遍读音。
+    // 语音通道归反击独占：0.58s 一句说完的 'Ouch!' + counter 收尾（:6521）完整重读单词。
+    if (res.hint === 'glow') G.hintGlow = 1.2;   // 金边提示是视觉的，不受语音编排影响
     monsterCounter();
   }
 }

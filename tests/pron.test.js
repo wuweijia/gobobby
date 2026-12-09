@@ -76,5 +76,73 @@ module.exports = {
       assert.strictEqual(hf.audioLog.length, 1, 'file:// 下应尝试一次 mp3');
       assert.ok((hf.audioLog[0] || '').indexOf('?') < 0, 'file:// 不应带查询串');
     }],
+    // T7 战斗答错的语音编排（用户反馈"答错时多个音频交织、听不清主次"）：
+    // 反击命中点 hitAt=0.58s 的 Pron.say('Ouch!') 会无条件 stop() 掐断 0s 起播的
+    // 'Oops, try again!'（1.489s ÷ rate 0.82 = 1.82s，只播到 32%），把教学语音切成半句；
+    // 同题第二次错时 0s 播的是目标单词，被掐掉的正是孩子最该听清的那一遍。
+    // 编排改为「反击独占」：答错瞬间不说话 → 0.58s 一句说完的 'Ouch!'（0.812s，到 1.39s）
+    // → 1.48s counter 收尾完整重读单词。每一句都播得完，任一时刻只有一条语音。
+    // 每一步都要 await 放行微任务：Pron 的 enqueue 走 Promise 链，真机上靠 rAF 之间的轮次
+    // 落地，而同步 update 循环会把上一句的任务饿死（gen 已 +1 → 该句根本不发声）。
+    ['T7 战斗答错：答错瞬间不说话，反击独占一条 Ouch!，收尾完整重读单词', async () => {
+      const h = harness.load(); const X = h.X;
+      const heard = () => h.audioLog.map(s => s.replace('audio/us/', '').replace('.mp3?v=' + AV, ''));
+      const step = async (n, stopWhen) => {
+        for (let i = 0; i < n && !stopWhen(); i++){
+          X.update(0.05, 0.05);
+          await h.advance(0);
+        }
+      };
+      X.Store.data = {}; X.Store.settings = {}; X.G.hp = X.G.maxHp;
+      X.startSelectedLevel(0);
+      await step(80, () => X.G.state !== 'intro');
+      assert.strictEqual(X.G.state, 'play', 'fixture: 走位结束应进入作答态');
+      await h.advance(4000);              // 让出题的读词/复读彻底播完，别混进下面的窗口
+      reset(h);
+      X.G.pendingSpeak = false;           // 补读通道关掉：否则 play 分支会另起一次 echo
+      const word = X.G.question.word.w;
+      const bad = X.G.options.find(o => !o.correct && o.state === 'idle');
+      assert.ok(bad, 'fixture: 应有可点的错误卡');
+      X.G.cooldown = 0;
+      X.answer(bad);
+      await h.advance(0);
+      assert.deepStrictEqual(heard(), [],
+        '答错瞬间不得请求任何语音：0.58s 的反击 stop() 必然把这句掐在半句');
+      assert.strictEqual(X.G.state, 'counter', 'fixture: 答错应进入反击');
+      await step(30, () => X.G.counter && X.G.counter.didHit);
+      await h.advance(0);
+      assert.deepStrictEqual(heard(), [X.Pron.slug('Ouch!')],
+        '反击命中点必须恰好一句 Ouch!（0.812s < 剩余 0.9s 收招，播得完）');
+      await step(60, () => X.G.state !== 'counter');
+      assert.strictEqual(X.G.state, 'play', 'fixture: 反击应走完');
+      await h.advance(0);
+      assert.deepStrictEqual(heard(), [X.Pron.slug('Ouch!'), X.Pron.slug(word)],
+        '反击收尾只补读目标单词这一条，且此时语音通道已空闲 → 单词永远播得完');
+      assert.strictEqual(h.speechLog.length, 0, '全程不得混入浏览器 TTS 系统音');
+    }],
+    // T8 复习答错的 'Oops, try again!' 必须保留：复习路径没有 monsterCounter（:3406 空怪兽壳），
+    // 没人会掐它（T7 删的只是战斗里注定被截断的那一处）。
+    // 这条在改动前后都应为绿——它是防「把两处一起删掉」的 characterization 锁。
+    ['T8 复习答错仍完整说 Oops, try again!（无反击抢占）', async () => {
+      const h = harness.load(); const X = h.X;
+      X.Store.data = {}; X.Store.settings = {}; X.G.hp = X.G.maxHp;
+      // startReview 只吃 Store.dueWords（到期且 stage<5），所以必须种到期词才能出题
+      const pool = [...new Map(X.LEVELS.flatMap(l => l.groups.flatMap(g => X.BANK[g] || []))
+        .filter(X.wordUsable).map(w => [w.w, w])).values()].slice(0, 3);
+      const now = h.getNow();
+      pool.forEach((w, i) => { X.Store.data[w.w] = { seen:1, ok:1, streak:0, stage:1, due: now - 5000 - i }; });
+      X.startReview();
+      assert.strictEqual(X.G.state, 'play', 'fixture: 复习应能出题');
+      await h.advance(4000);              // 出题读词播完再开测
+      reset(h);
+      const bad = X.G.options.find(o => !o.correct && o.state === 'idle');
+      assert.ok(bad, 'fixture: 复习题应有错误卡');
+      X.G.cooldown = 0;
+      X.reviewAnswer(bad);
+      await h.advance(50);
+      assert.ok(h.audioLog.some(s => s.indexOf(X.Pron.slug('Oops, try again!')) >= 0),
+        '复习答错的安慰语不能被 T7 的编排改动连带删掉');
+      assert.strictEqual(h.speechLog.length, 0, '该文本有预生成 mp3，不该降级');
+    }],
   ],
 };
