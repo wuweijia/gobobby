@@ -5163,6 +5163,10 @@ function drawLevelSelect(){
 
   // 收集册入口（Task 9 / spec 4.5）：冷色胶囊 + 金色 ★，与 REVIEW 同带同高，主入口地位不变
   ctx.save();
+  // 对齐必须在本块内自设：上面 REVIEW 块的 center 是它自己 save 里的，:5162 restore 就回收了，
+  // 这里继承到的是上一帧末尾的 'left'/'alphabetic'——真机上标签会从胶囊中心向右画、被屏幕右缘切断。
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.shadowColor = 'rgba(70,140,220,0.45)';
   ctx.shadowBlur = 18*s;
   ctx.shadowOffsetY = 6*s;
