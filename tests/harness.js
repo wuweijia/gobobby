@@ -15,8 +15,10 @@ function extractScript(html){
 }
 
 // Task 11 追加 miniInQuiz/CLEAR_INERT_ALPHA（通关页判定/惰性卡的可观测真源）。
+// Task 5 追加 setTeacherPanel：名字输入框用例直接调开/关入口（此前面板用例都走
+// G.teacher 置位或齿轮长按，未导出过该函数——brief「无需改 EXPORTS」的前提有误）。
 const EXPORTS = '{G,Store,BANK,LEVELS,ALL_WORDS,PALETTES,LEVEL_MONSTERS,REVIEW_STEPS,' +
-  'wordUsable,picKey,artLen,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,optionCount,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName}';
+  'wordUsable,picKey,artLen,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,optionCount,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel}';
 
 function load(opts){
   opts = opts || {};
@@ -77,8 +79,14 @@ function load(opts){
   }, { get:(t,k)=> (k in t ? t[k] : () => undefined), set:(t,k,v)=>{t[k]=v;return true;} });
 
   const storeData = {};
+  // 名字输入框是真实 <input>（Canvas 画不出光标、唤不起软键盘），桩必须能登记/注销
+  // 节点，否则"面板打开才有输入框、关闭必须卸载"这条断言无从观测。
+  const domNodes = new Map();
   const makeEl = (id) => ({ id, width:0, height:0, getContext:()=>ctxStub,
-    getBoundingClientRect:()=>({left:0,top:0,width:1024,height:768}), addEventListener(){}, style:{} });
+    getBoundingClientRect:()=>({left:0,top:0,width:1024,height:768}), addEventListener(){}, style:{},
+    value:'', type:'', maxLength:0, autocomplete:'', onblur:null, onkeydown:null,
+    focus(){}, blur(){ if (this.onblur) this.onblur(); },
+    remove(){ domNodes.delete(this.id); } });
   const canvasEl = makeEl('game'); ctxStub.canvas = canvasEl;
 
   let raf = [];
@@ -87,8 +95,10 @@ function load(opts){
     Uint8Array, Uint8ClampedArray, isNaN, parseInt, parseFloat, Promise,
     Date: FakeDate,
     performance: { now: () => now },
-    document: { getElementById:(id)=> id==='game'?canvasEl:null,
-      createElement:()=>{const c=makeEl('c');c.width=100;c.height=100;return c;}, addEventListener(){} },
+    document: { getElementById:(id)=> id==='game' ? canvasEl : (domNodes.get(id) || null),
+      createElement:()=>{const c=makeEl('c');c.width=100;c.height=100;return c;}, addEventListener(){},
+      body:{ appendChild:(el)=>{ if (el && el.id) domNodes.set(el.id, el); return el; },
+             removeChild:(el)=>{ if (el && el.id) domNodes.delete(el.id); } } },
     navigator: { userAgent:'test' },
     localStorage: { getItem:k=>k in storeData?storeData[k]:null,
       setItem:(k,v)=>{storeData[k]=String(v);}, removeItem:k=>{delete storeData[k];} },

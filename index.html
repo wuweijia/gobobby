@@ -6173,6 +6173,30 @@ function setTeacherPanel(on){
   G.teacher = on;
   G.teacherResetArm = false;
   if (on) G.teacherRects = {};
+  // 名字输入用真实 <input>：Canvas 里画不出光标、也唤不起平板软键盘。
+  // 关闭面板必须卸载节点，否则它会一直盖在画面上吃掉孩子的点击与输入。
+  const old = document.getElementById('nameInput');
+  if (old) old.remove();
+  if (!on) return;
+  const el = document.createElement('input');
+  el.id = 'nameInput';
+  el.type = 'text';
+  el.maxLength = 12;
+  el.autocomplete = 'off';
+  el.value = playerName();
+  // touchAction/userSelect/touchCallout：页面级 style 在 html,body 上设了
+  // touch-action:none + user-select:none + -webkit-touch-callout:none（防游戏误滑/误长按），
+  // 这些属性会继承进覆盖层 input，iOS/Android 上就会杀掉双击选词、长按光标定位等编辑手势，
+  // 家长改不动名字。input 必须逐项覆盖回可编辑默认值。font 刻意 16px：iOS Safari 对
+  // 聚焦输入框字号 <16px 会整页放大。
+  Object.assign(el.style, { position:'fixed', zIndex:'10', textAlign:'center',
+    font:'800 16px system-ui, sans-serif', color:'#1f3145', background:'#fff',
+    border:'2px solid #43c96f', borderRadius:'17px', outline:'none',
+    touchAction:'auto', webkitUserSelect:'text', userSelect:'text', webkitTouchCallout:'default' });
+  const commit = () => { Store.settings.name = el.value; Store.saveSettings(); };
+  el.onblur = commit;
+  el.onkeydown = (e) => { if (e.key === 'Enter'){ commit(); el.blur(); } };
+  document.body.appendChild(el);
 }
 
 function drawTeacher(){
@@ -6227,12 +6251,33 @@ function drawTeacher(){
     G.teacherRects.levels.push({ idx:i, x:bx, y:by, w:bw, h:bh });
   });
 
+  // 名字行：Canvas 只画标签与描边，真实 <input> 覆盖在这个矩形上（坐标即 CSS px，
+  // 因为 canvas 是 position:fixed; top:0; left:0）。
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = `800 ${13*s}px ${FONT}`;
+  ctx.fillStyle = 'rgba(50,80,110,0.55)';
+  ctx.fillText('Player name', px + 28*s, py + 133*s);
+  const nh = 34*s, nx = px + 150*s, ny = py + 116*s, nw = pw - 150*s - 26*s;
+  rr(nx, ny, nw, nh, nh/2);
+  ctx.fillStyle = 'rgba(140,160,180,0.10)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(67,201,111,0.6)';
+  ctx.lineWidth = 2*s;
+  ctx.stroke();
+  G.teacherRects.nameRect = { x:nx, y:ny, w:nw, h:nh };
+  const nameEl = document.getElementById('nameInput');
+  if (nameEl){
+    nameEl.style.left = nx + 'px'; nameEl.style.top = ny + 'px';
+    nameEl.style.width = nw + 'px'; nameEl.style.height = nh + 'px';
+  }
+
   const entries = Object.values(G.stats).sort((a,b) => b.total - a.total);
-  const listTop = py + 128*s;
+  const listTop = py + 164*s;
   // 底部现在占两行按钮（Reset all progress + 开关/Reset session），列表要给这一行让出高度，
   // 否则最后一行词会和全量重置控件叠在一起
-  const rowH = Math.min(40*s, (ph - 256*s) / Math.max(1, entries.length));
-  const maxRows = Math.floor((ph - 266*s) / Math.max(18, rowH));
+  const rowH = Math.min(40*s, (ph - 292*s) / Math.max(1, entries.length));
+  const maxRows = Math.floor((ph - 302*s) / Math.max(18, rowH));
 
   if (!entries.length){
     ctx.font = `700 ${18*s}px ${FONT}`;
@@ -6649,6 +6694,11 @@ function onPointer(x, y){
     const T = G.teacherRects;
     const hit = (r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
     if (hit(T.close)) { setTeacherPanel(false); return; }
+    if (hit(T.nameRect)){
+      const el = document.getElementById('nameInput');
+      if (el) el.focus();
+      return;
+    }
     // Reset session：语义与原注释一致 —— 只清本轮统计，绝不动 localStorage 里的复习进度
     if (hit(T.reset)) { G.stats = {}; return; }
     // 统一重置（spec 5 / 246）：清 progress + meta、保留 settings，且必须两次点击

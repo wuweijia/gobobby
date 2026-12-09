@@ -154,5 +154,22 @@ module.exports = {
       // 断言语义与 brief 完全一致——缺 sent 或缺占位符的词必须一个都不剩。
       assert.deepStrictEqual([...missing.map(w => w.w)], [], '缺 sent 或缺占位符');
     }],
+    ['设置面板打开才挂 input，写盘后 playerName 跟随，关闭必须卸载', () => {
+      const { X, sandbox } = harness.load();
+      assert.strictEqual(sandbox.document.getElementById('nameInput'), null);
+      X.Store.data = {}; X.Store.settings = {};
+      X.G.teacherRects = {};
+      X.setTeacherPanel(true);
+      const el = sandbox.document.getElementById('nameInput');
+      assert.ok(el, '面板打开应挂 input');
+      assert.strictEqual(el.maxLength, 12, '必须限长 12');
+      assert.strictEqual(el.value, 'Bobby', '初值应为当前名字');
+      el.value = 'Mia';
+      el.onblur();
+      assert.strictEqual(X.playerName(), 'Mia');
+      assert.strictEqual(X.Store.settings.name, 'Mia', '必须写盘');
+      X.setTeacherPanel(false);
+      assert.strictEqual(sandbox.document.getElementById('nameInput'), null, '关闭必须移除节点');
+    }],
   ],
 };
