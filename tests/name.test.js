@@ -42,5 +42,38 @@ module.exports = {
       assert.strictEqual(X.wordSentence({ w:'apple' }), null);
       assert.strictEqual(X.wordSentence(null), null);
     }],
+    ['360x691 下副标题/例句行/庆祝副行居中在屏内，HUD 名字标签右对齐不越屏', () => {
+      const { X, sandbox, textState } = harness.load();
+      sandbox.window.innerWidth = 360; sandbox.window.innerHeight = 691;
+      X.resize();
+      X.Store.data = {}; X.Store.settings = {};
+      const frame = (setup) => {
+        const from = textState.length;
+        setup(); X.render();
+        return textState.slice(from);
+      };
+      const centered = (r) => {
+        assert.ok(r, '文字未画出');
+        assert.strictEqual(r.align, 'center', JSON.stringify(r.t) + ' 必须居中');
+        assert.strictEqual(r.baseline, 'middle', JSON.stringify(r.t) + ' 必须 middle');
+        const left = r.x - r.w/2;
+        assert.ok(left >= 0 && left + r.w <= 360, JSON.stringify(r.t) + ' 占位越屏');
+      };
+      let f = frame(() => { X.G.state = 'title'; });
+      centered(f.find(r => r.t === "Bobby's Word Battle"));
+      X.startSelectedLevel(0);
+      // HUD 名字标签刻意右对齐（对齐胶囊右缘），只验它没被屏幕右缘切掉
+      f = frame(() => { X.G.state = 'play'; });
+      const tag = f.find(r => r.t === 'Bobby');
+      assert.ok(tag, 'HUD 未画出名字标签');
+      assert.strictEqual(tag.align, 'right');
+      assert.ok(tag.x <= 360 && tag.x - tag.w >= 0, '名字标签越屏');
+      X.G.sentenceText = 'Bobby eats an apple.';
+      f = frame(() => { X.G.state = 'play'; });
+      centered(f.find(r => r.t === 'Bobby eats an apple.'));
+      f = frame(() => { X.G.roundNo = 1; X.G.lastWordsRef = X.G.lastWordsRef || [];
+        X.startCheer(3); X.G.cheer.t = 1; });
+      centered(f.find(r => r.t === 'Bobby did it!'));
+    }],
   ],
 };

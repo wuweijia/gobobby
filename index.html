@@ -2411,6 +2411,8 @@ const G = {
   ultra: { x: 0, y: 0, pose: 'idle', poseT: 0, glow: 0 },
   monster: null,
   question: null,
+  // 战斗答对时展示的例句（Task 3）：wordSentence 写好整句、无 sent 则 null；出题即清。
+  sentenceText: null,
   options: [],
   beam: null,
   strike: null,
@@ -2532,7 +2534,9 @@ function computeLayout(){
   cardH = Math.min(cardH, cardW*0.86);
   const totalW = cardW*3 + gap*2;
   const x0 = SX + (SW - totalW)/2;
-  const y0 = L.optTop + (bandH - cardH)/2 + 8*S;
+  // + 22*S：答对例句行的固定预留带（Task 3）。写成常量而不随「有没有句子」变化，
+  // 否则卡片会在答对瞬间上下跳一下。
+  const y0 = L.optTop + (bandH - cardH)/2 + 8*S + 22*S;
   L.card = { w: cardW, h: cardH };
   L.options = [0,1,2].map(i => ({ x: x0 + i*(cardW+gap), y: y0, w: cardW, h: cardH }));
 
@@ -2894,6 +2898,8 @@ function ask(){
   const q = roundQuestion(G.round, levelPool);
   prefetchUpcoming(G.round);   // Task 13：题面已建、游标已定 → 预热下一/下下一词，点下一题不空等
   G.question = { word: q.word, opts: q.opts };
+  // 换题即清（Task 3）：上一题的例句绝不残留到下一题
+  G.sentenceText = null;
   G.options = q.opts.map((o, i) => ({
     data: o,
     correct: o.w === q.word.w,
@@ -3292,6 +3298,7 @@ function exitToSelect(){
   G.round = null;
   G.combo = 0; G.comboFx = 0; G.stars = 0;
   G.question = null;
+  G.sentenceText = null;   // Task 3：例句行是战斗呈现态，回地图一起清
   G.options = [];
   G.counter = null;
   G.strike = null;
@@ -3472,6 +3479,8 @@ function answer(opt){
     opt.state = 'correct';
     opt.st = 0;
     startAttack({ x: G.monster.x - L.monsterR*0.05, y: G.monster.y - L.monsterR*0.1 });
+    // 答对才亮例句（Task 3）：无 sent 的词返回 null，例句行整行不出现
+    G.sentenceText = wordSentence(G.question.word);
     G.options.forEach(o => { if (!o.correct) o.state = 'dim'; });
   } else {
     opt.state = 'locked';
@@ -4328,6 +4337,17 @@ function drawEmojiRun(icons, cx, cy, fontSize, maxWidth){
 }
 
 function drawOptions(){
+  // 答对例句行（Task 3 / spec §4.4）：只文字、不发声、不折行，无 sent 时 G.sentenceText
+  // 就是 null 不显示。画在带区顶部为它预留的那条 22*S 里，绝对坐标、translate 块之外。
+  if (G.sentenceText){
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${fitFontSize(G.sentenceText, W*0.86, Math.min(18*S, W*0.045), 800)}px ${FONT}`;
+    ctx.fillStyle = 'rgba(40,70,100,0.72)';
+    ctx.fillText(G.sentenceText, W/2, L.optTop + 12*S);
+    ctx.restore();
+  }
   const press = (o) => o.press > 0 ? 1 - 0.06 * o.press : 1;
   for (const o of G.options){
     const r = o.rect;
@@ -4624,6 +4644,14 @@ function drawHud(){
       ctx.textBaseline = 'middle';
       ctx.fillText('+' + lay.overflow, barX + barW - 16*s, barY + barH/2);
     }
+    // 名字标签（Task 3 / spec §4.2）：只画在战斗态分支里。复习态同一条下带画的是贴纸进度
+    // （上面的 rv 分支），叠上去会撞；标签也不进胶囊，避免与心形带抢宽度，右缘对齐星级读数锚点。
+    const tag = playerName();
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${fitFontSize(tag, W*0.30, 14*s, 800)}px ${FONT}`;
+    ctx.fillStyle = 'rgba(40,70,100,0.55)';
+    ctx.fillText(tag, hl.readX, barY + barH + 12*s);
   }
 
   ctx.textAlign = 'left';
@@ -5470,6 +5498,17 @@ function drawTitle(){
   ctx.fillText(subText, 0, 56*s);
   ctx.restore();
 
+  // 名字副标题（Task 3）：画在标题 translate 块之外、用绝对坐标。translate 块内
+  // fillText 记录的 x 是 0，tests/harness.js 不建模 transform，屏内落点就无从校验。
+  const subName = playerName() + "'s Word Battle";
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `800 ${fitFontSize(subName, W*0.80, Math.min(20*s, W*0.045), 800)}px ${FONT}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.fillText(subName, W/2, cy + 88*s);
+  ctx.restore();
+
   const bw = Math.min(240*s, W*0.4);
   const bh = Math.min(96*s, H*0.16);
   const bx = W/2 - bw/2;
@@ -5608,6 +5647,18 @@ function drawCheer(){
   ctx.font = `900 ${fs}px ${FONT}`;
   ctx.fillStyle = '#8a4a00';
   ctx.fillText(label, 0, 0);
+  ctx.restore();
+
+  // 带名庆祝副行（Task 3）：文案走 praise 唯一出口，不在绘制点手拼名字；
+  // 画在横幅 translate 块之外、用绝对坐标（harness 不建模 transform）。
+  ctx.save();
+  ctx.globalAlpha = out;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const cheerName = praise('you-did-it').text;
+  ctx.font = `800 ${fitFontSize(cheerName, W*0.80, Math.min(20*s, W*0.045), 800)}px ${FONT}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.fillText(cheerName, W/2, H*0.18 + INSET.t + 56*s);
   ctx.restore();
 
   // 复习提示 → mini 动作指令（LISTEN · TAP THE WORD + 进度；空词轮退回原来的 REVIEW 字样）
@@ -6065,6 +6116,11 @@ function drawReviewDone(){
   ctx.font = `900 ${Math.min(44*s, panelW*0.12)}px ${FONT}`;
   ctx.fillStyle = '#2f9c55';
   ctx.fillText('GREAT REVIEW!', W/2, py + panelH * 0.22);
+
+  // 带名复习副行（Task 3）：夹在标题与答对数之间，坐标已是绝对的（本函数无 translate）
+  ctx.font = `800 ${Math.min(20*s, panelW*0.05)}px ${FONT}`;
+  ctx.fillStyle = 'rgba(60,90,120,0.72)';
+  ctx.fillText(praise('great-review').text, W/2, py + panelH * 0.31);
 
   ctx.font = `800 ${Math.min(21*s, panelW*0.055)}px ${FONT}`;
   ctx.fillStyle = 'rgba(60,90,120,0.8)';
