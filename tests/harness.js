@@ -49,12 +49,27 @@ function load(opts){
   // 每次写入额外进 alphaLog；其余行为与旧的裸属性完全一致。
   const alphaLog = [];
   let _lastAlpha = 1;
+  // 文字绘制状态通道：除文字本身外，还记录锚点、对齐、baseline、字号与实测宽度。
+  // 存在的理由：真实 canvas 的 save()/restore() 会保存并回滚 textAlign/textBaseline/font，
+  // 而 Proxy 的兜底 noop 让这两个方法什么都不做，于是对齐在测试里永不回滚——"块内不设
+  // textAlign、依赖上一个 save 块留下的值"这类文字错位 bug 对全部用例隐形（选关页底部
+  // ★ COLLECTION 标签即此例：真机上从胶囊中心向右画、被屏幕右缘切断，测试却全绿）。
+  // 已知边界：transform（translate/rotate/scale）与 fillStyle 等其余状态仍未建模。
+  const textState = [];
+  const styleStack = [];
   const ctxStub = new Proxy({
     canvas: null,
+    textAlign: 'start', textBaseline: 'alphabetic', font: '10px sans-serif',
     get globalAlpha(){ return _lastAlpha; },
     set globalAlpha(v){ _lastAlpha = v; alphaLog.push(v); },
-    fillText: (t) => { textLog.push(String(t)); },
-    strokeText: (t) => { textLog.push(String(t)); },
+    save(){ styleStack.push({ align: this.textAlign, baseline: this.textBaseline, font: this.font }); },
+    restore(){ const s = styleStack.pop();
+      if (s){ this.textAlign = s.align; this.textBaseline = s.baseline; this.font = s.font; } },
+    fillText(t, x, y){ const s = String(t); textLog.push(s);
+      const m = /(\d+(?:\.\d+)?)px/.exec(String(this.font));
+      textState.push({ t: s, x, y, align: this.textAlign, baseline: this.textBaseline,
+        size: m ? parseFloat(m[1]) : NaN, w: this.measureText(s).width }); },
+    strokeText(t){ textLog.push(String(t)); },
     measureText: (t) => ({ width: String(t).length * 10 }),
     createLinearGradient: () => grad, createRadialGradient: () => grad,
     createImageData: (w,h) => ({ data: new Uint8ClampedArray(w*h*4) }),
@@ -125,7 +140,7 @@ function load(opts){
     await new Promise(r => setImmediate(r));
   }
   return {
-    X: sandbox.__X, sandbox, storeData, textLog, alphaLog,
+    X: sandbox.__X, sandbox, storeData, textLog, textState, alphaLog,
     flushClock, advance, setNow:(ms)=>{now=ms;}, getNow:()=>now,
     audioLog, speechLog,
     setAudioMode:(m)=>{audioMode=m;}, setProtocol:(p)=>{sandbox.location.protocol=p;},
