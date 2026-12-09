@@ -22,7 +22,7 @@ function extractScript(html){
 // 本次移除 optionCount：恒 3 选项后它只是 `return 3`，函数已删；EXPORTS 里的裸标识符
 // 在对象字面量求值时会 ReferenceError（整份测试全红），所以必须与实现同批摘掉。
 const EXPORTS = '{G,Store,BANK,LEVELS,ALL_WORDS,PALETTES,LEVEL_MONSTERS,REVIEW_STEPS,' +
-  'wordUsable,picKey,artLen,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,cheerFade,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel,NAMED_LINES}';
+  'wordUsable,picKey,artLen,wordArtWidth,drawWordArt,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,cheerFade,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel,NAMED_LINES}';
 
 function load(opts){
   opts = opts || {};
@@ -64,7 +64,10 @@ function load(opts){
   // 而 Proxy 的兜底 noop 让这两个方法什么都不做，于是对齐在测试里永不回滚——"块内不设
   // textAlign、依赖上一个 save 块留下的值"这类文字错位 bug 对全部用例隐形（选关页底部
   // ★ COLLECTION 标签即此例：真机上从胶囊中心向右画、被屏幕右缘切断，测试却全绿）。
-  // 已知边界：transform（translate/rotate/scale）与 fillStyle 等其余状态仍未建模。
+  // 已知边界：transform（translate/rotate/scale）仍未建模；fillStyle/strokeStyle 自 art 用例
+  // 起只登记**写入序列**（styleLog），不模拟真实画布的状态栈——色卡"填充=词表 hex、描边=混暗色"
+  // 这类断言只需要知道写过哪些颜色，不需要知道某一帧最终生效的是哪一个。
+  const styleLog = [];
   const textState = [];
   const styleStack = [];
   const ctxStub = new Proxy({
@@ -84,7 +87,8 @@ function load(opts){
     createLinearGradient: () => grad, createRadialGradient: () => grad,
     createImageData: (w,h) => ({ data: new Uint8ClampedArray(w*h*4) }),
     getImageData: (x,y,w,h) => ({ data: new Uint8ClampedArray(w*h*4) }),
-  }, { get:(t,k)=> (k in t ? t[k] : () => undefined), set:(t,k,v)=>{t[k]=v;return true;} });
+  }, { get:(t,k)=> (k in t ? t[k] : () => undefined),
+       set:(t,k,v)=>{ if(k === 'fillStyle' || k === 'strokeStyle') styleLog.push({ k, v }); t[k]=v; return true; } });
 
   const storeData = {};
   // 名字输入框是真实 <input>（Canvas 画不出光标、唤不起软键盘），桩必须能登记/注销
@@ -158,7 +162,7 @@ function load(opts){
     await new Promise(r => setImmediate(r));
   }
   return {
-    X: sandbox.__X, sandbox, storeData, textLog, textState, alphaLog,
+    X: sandbox.__X, sandbox, storeData, textLog, textState, alphaLog, styleLog,
     flushClock, advance, setNow:(ms)=>{now=ms;}, getNow:()=>now,
     audioLog, speechLog,
     setAudioMode:(m)=>{audioMode=m;}, setAudioMs:(ms)=>{audioMs=ms;},

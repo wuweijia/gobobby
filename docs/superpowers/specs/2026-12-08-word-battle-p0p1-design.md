@@ -119,7 +119,7 @@ makeRound({ words, mode, hp, maxHp }) -> {
 ```
 硬约束：picKey 不同、非题干自身、非包含关系（沿用现有 clash 规则）
 score = 3 * 同 group
-      + 1 * 同 artLen（像素/蜡笔/emoji 数量一致）
+      + 1 * 同 artLen（像素/色卡/蜡笔/emoji 数量一致）
       + 0.5 * |词长差| <= 2
 ```
 

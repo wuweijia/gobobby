@@ -240,21 +240,21 @@ const BANK = {
     { w:"soda", es:['🥤'] },
   ],
   colors: [
-    { w:"red", crayon:'#e53935', sent:"{name} sees something red." },
-    { w:"blue", crayon:'#2f80ed', sent:"{name} sees something blue." },
-    { w:"green", crayon:'#3fb950', sent:"{name} sees something green." },
-    { w:"yellow", crayon:'#ffd60a', sent:"{name} sees something yellow." },
-    { w:"pink", crayon:'#ff8fc7', sent:"{name} sees something pink." },
-    { w:"black", crayon:'#23272e', sent:"{name} sees something black." },
-    { w:"white", crayon:'#ffffff', sent:"{name} sees something white." },
-    { w:"purple", crayon:'#8e4fd8', sent:"{name} sees something purple." },
-    { w:"brown", crayon:'#8b5a2b', sent:"{name} sees something brown." },
-    { w:"grey", crayon:'#9aa3ad', sent:"{name} sees something grey." },
-    { w:"orange color", crayon:'#ff8c1a', sent:"{name} sees something orange." },
-    { w:"silver", crayon:'#cfd6de', metal:true, sent:"{name} sees something silver." },
-    { w:"gold", crayon:'#f0b429', metal:true, sent:"{name} sees something gold." },
-    { w:"beige", crayon:'#e9d8b4', sent:"{name} sees something beige." },
-    { w:"navy", crayon:'#1d3b8b', sent:"{name} sees something navy." },
+    { w:"red", swatch:'#e53935', sent:"{name} sees something red." },
+    { w:"blue", swatch:'#2f80ed', sent:"{name} sees something blue." },
+    { w:"green", swatch:'#3fb950', sent:"{name} sees something green." },
+    { w:"yellow", swatch:'#ffd60a', sent:"{name} sees something yellow." },
+    { w:"pink", swatch:'#ff8fc7', sent:"{name} sees something pink." },
+    { w:"black", swatch:'#23272e', sent:"{name} sees something black." },
+    { w:"white", swatch:'#ffffff', sent:"{name} sees something white." },
+    { w:"purple", swatch:'#8e4fd8', sent:"{name} sees something purple." },
+    { w:"brown", swatch:'#8b5a2b', sent:"{name} sees something brown." },
+    { w:"grey", swatch:'#9aa3ad', sent:"{name} sees something grey." },
+    { w:"orange color", swatch:'#ff8c1a', sent:"{name} sees something orange." },
+    { w:"silver", swatch:'#cfd6de', metal:true, sent:"{name} sees something silver." },
+    { w:"gold", swatch:'#f0b429', metal:true, sent:"{name} sees something gold." },
+    { w:"beige", swatch:'#e9d8b4', sent:"{name} sees something beige." },
+    { w:"navy", swatch:'#1d3b8b', sent:"{name} sees something navy." },
   ],
   numbers: [
     { w:"one", es:['1️⃣'], sent:"{name} has one star." },
@@ -662,7 +662,7 @@ const BANK = {
     { w:"book", es:['📚'] },
     { w:"pen", es:['🖊️'] },
     { w:"pencil", es:['✏️'] },
-    { w:"crayon", es:['🖍️'] },
+    { w:"crayon", crayon:'#f5a623' },
     { w:"ruler", es:['📏'] },
     { w:"scissors", es:['✂️'] },
     { w:"glue", es:['🧴'] },
@@ -815,7 +815,7 @@ const BANK = {
     { w:"chair", es:['🪑'] },
     { w:"ruler", es:['📏'] },
     { w:"paint", es:['🎨'] },
-    { w:"crayon", es:['🖍️'] },
+    { w:"crayon", crayon:'#f5a623' },
     { w:"scissors", es:['✂️'] },
     { w:"music", es:['🎵'] },
     { w:"brain", es:['🧠'] },
@@ -983,7 +983,7 @@ const emojiOk = (() => {
   fn.reset = () => { memo.clear(); notdef = null; };
   return fn;
 })();
-function wordUsable(w){ return !!w && ((w.px && DOODLES[w.px]) || !!w.crayon || ((w.es || []).length > 0 && w.es.every(emojiOk))); }
+function wordUsable(w){ return !!w && ((w.px && DOODLES[w.px]) || !!w.swatch || !!w.crayon || ((w.es || []).length > 0 && w.es.every(emojiOk))); }
 
 // UltraEmoji webfont 加载完成后重测：canvas 绘制不触发字体加载，逐面主动 load（unicode-range 分片无法用 load(font) 命中）；超时则维持系统字体结论
 if (document.fonts && document.fonts.values){
@@ -2845,8 +2845,8 @@ function startRound(){
 }
 
 // 同一张图就是同一个答案线索：干扰项必须与题干、彼此都不重图，否则这题无法用图片判断
-function picKey(x){ return (x && x.px) ? ('px:' + x.px) : (x && x.crayon) ? ('crayon:' + x.crayon) : ((x.es || []).join('|')); }
-function artLen(x){ return (x && x.px) ? 0 : (x && x.crayon) ? 1 : ((x && x.es) || []).length; }
+function picKey(x){ return (x && x.px) ? ('px:' + x.px) : (x && x.swatch) ? ('swatch:' + x.swatch) : (x && x.crayon) ? ('crayon:' + x.crayon) : ((x.es || []).join('|')); }
+function artLen(x){ return (x && x.px) ? 0 : (x && (x.swatch || x.crayon)) ? 1 : ((x && x.es) || []).length; }
 
 // 每词归入首次出现的 group，作为语义场来源（不额外维护近邻表）
 const GROUP_OF = (() => {
@@ -4259,7 +4259,7 @@ function wordArtWidth(word, fontSize){
     const d = DOODLES[word.px];
     return d.gw * (fontSize / d.gh);
   }
-  if (word && word.crayon) return fontSize * 1.6;
+  if (word && (word.swatch || word.crayon)) return fontSize * 1.6;
   const icons = (word && word.es) || [];
   if (!icons.length) return fontSize * 1.14;
   ctx.font = `${fontSize}px ${EMOJI_FONT}`;
@@ -4276,12 +4276,53 @@ function drawWordArt(word, cx, cy, fontSize, maxWidth){
     drawPixelGrid(d.grid, d.gw, d.gh, cx - dw / 2, cy - (d.gh * cell) / 2, cell, d.pal);
     return dw;
   }
+  if (word && word.swatch) return drawSwatch(word.swatch, cx, cy, fontSize, maxWidth, word.metal);
   if (word && word.crayon) return drawCrayon(word.crayon, cx, cy, fontSize, maxWidth, word.metal);
   drawEmojiRun((word && word.es) || [], cx, cy, fontSize, maxWidth);
   return wordArtWidth(word, fontSize);
 }
 
-// 颜色词画成一支该颜色的蜡笔：圆形 emoji 看起来像球，而且米色/棕色、灰/银、蓝/藏青、黄/金会撞图
+// 颜色词画成一块纯色色卡（2026-12-09 用户裁定，取代"该颜色的蜡笔"）。
+// 蜡笔形状先被读成"一支笔"，颜色本身反而退居二线；色卡仍按词表 hex 上色，
+// 所以 beige/brown、grey/silver、blue/navy、yellow/gold 依旧互不撞图（picKey 用 swatch: 前缀）。
+// white/silver 这类浅色全靠描边才在米白卡片上看得见 —— 描边必须是混暗色，不能同色。
+function drawSwatch(color, cx, cy, size, maxWidth, metal){
+  let w = size * 1.5, h = size * 0.86;
+  if (maxWidth && w > maxWidth){ const k = maxWidth / w; w *= k; h *= k; }
+  const dark = mixHexRaw(color, '#10171f', 0.42);
+  const light = mixHexRaw(color, '#ffffff', 0.5);
+  const line = mixHexRaw(color, '#10171f', 0.68);
+  const x = cx - w/2, y = cy - h/2, r = Math.max(2, h*0.16);
+  const chip = () => rr(x, y, w, h, r);
+  ctx.save();
+  chip();
+  if (metal){
+    const g = ctx.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, light);
+    g.addColorStop(0.35, color);
+    g.addColorStop(0.62, dark);
+    g.addColorStop(1, color);
+    ctx.fillStyle = g;
+  } else {
+    ctx.fillStyle = color;
+  }
+  ctx.fill();
+  ctx.save();
+  chip(); ctx.clip();
+  ctx.fillStyle = 'rgba(255,255,255,0.30)'; ctx.fillRect(x, y, w, h*0.16);
+  ctx.fillStyle = 'rgba(16,23,31,0.18)'; ctx.fillRect(x, y + h*0.78, w, h*0.22);
+  ctx.restore();
+  chip();
+  ctx.lineWidth = Math.max(1.5, size*0.06);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = line;
+  ctx.stroke();
+  ctx.restore();
+  return w;
+}
+
+// crayon 这个单词独占的矢量蜡笔（2026-12-09 起颜色词改用色卡，见 drawSwatch）。
+// 保留混暗描边与纸标签：小尺寸下这两条是"蜡笔"和"画笔"唯一的区别。
 function drawCrayon(color, cx, cy, size, maxWidth, metal){
   let w = size * 1.5, h = size * 0.5;
   if (maxWidth && w > maxWidth){ const k = maxWidth / w; w *= k; h *= k; }
@@ -6357,7 +6398,7 @@ function drawTeacher(){
     ctx.font = `${20*s}px ${EMOJI_FONT}`;
     ctx.textAlign = 'left';
     ctx.fillStyle = '#22303f';
-    if (e.word.px || e.word.crayon){ drawWordArt(e.word, px + 40*s, y, 20*s, 30*s); }
+    if (e.word.px || e.word.swatch || e.word.crayon){ drawWordArt(e.word, px + 40*s, y, 20*s, 30*s); }
     else ctx.fillText((e.word.es && e.word.es[0]) || '', px + 30*s, y);
     ctx.font = `800 ${17*s}px ${FONT}`;
     ctx.fillText(e.word.w, px + 62*s, y);
