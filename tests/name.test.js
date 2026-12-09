@@ -144,5 +144,15 @@ module.exports = {
         assert.strictEqual(withSent.cardH, noSent.cardH, `${vw}x${vh}：句子出现时卡片高度发生了跳动`);
       }
     }],
+    ['L1 每个通过 wordUsable 的词都有 sent，且都含 {name} 占位符', () => {
+      const { X } = harness.load();
+      const l1 = X.LEVELS[0].groups.flatMap(g => X.BANK[g]).filter(X.wordUsable);
+      assert.ok(l1.length > 0, 'L1 词数为 0，groups 取法错了');
+      const missing = l1.filter(w => typeof w.sent !== 'string' || !w.sent.includes('{name}'));
+      // 沙箱 realm 造出的数组原型不是宿主 realm 的，deepStrictEqual 会因原型不同而恒失败
+      // （同因见 meta.test.js:16 的 plain() 注释）。扩展运算符只把值搬回宿主 realm：
+      // 断言语义与 brief 完全一致——缺 sent 或缺占位符的词必须一个都不剩。
+      assert.deepStrictEqual([...missing.map(w => w.w)], [], '缺 sent 或缺占位符');
+    }],
   ],
 };
