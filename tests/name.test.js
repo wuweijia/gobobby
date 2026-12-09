@@ -75,5 +75,33 @@ module.exports = {
         X.startCheer(3); X.G.cheer.t = 1; });
       centered(f.find(r => r.t === 'Bobby did it!'));
     }],
+    // Task 3 修复轮 1：render 的 showBattle 门控包含 'intro'（index.html:6620），走位期
+    // drawOptions 也在画例句行；startRound（每只怪兽的复位点）不清 G.sentenceText 的话，
+    // 上一只答对留下的句子会孤零零浮在新怪兽的空卡带上——违反「上一题的句子绝不残留」。
+    // 先钉正向：play 态句子确实画得出——否则负向断言会靠「什么都不画」白得绿。
+    ['startRound 清例句：intro 走位期不得画出上一只的句子', () => {
+      const { X, sandbox, textState } = harness.load();
+      sandbox.window.innerWidth = 360; sandbox.window.innerHeight = 691;
+      X.resize();
+      X.Store.data = {}; X.Store.settings = {};
+      X.startSelectedLevel(0);
+      const SENT = 'Bobby eats an apple.';
+      // 正向半：ask() 建好选项的 play 帧，例句行必须由 drawOptions 画出（居中对齐）
+      X.ask();
+      X.G.sentenceText = SENT;
+      let from = textState.length;
+      X.render();
+      const drawn = textState.slice(from).find(r => r.t === SENT);
+      assert.ok(drawn, 'play 态答对例句行必须画出（绘制机制必须完好）');
+      assert.strictEqual(drawn.align, 'center', '例句行必须走 drawOptions 的居中绘制');
+      // 负向半：模拟「上一只答对后例句残留」→ 下一只 startRound 进 intro，旧句子不得再出现
+      X.G.sentenceText = SENT;
+      X.startRound();
+      assert.strictEqual(X.G.state, 'intro', 'startRound 应停在 intro 走位态');
+      from = textState.length;
+      X.render();
+      assert.ok(!textState.slice(from).some(r => r.t === SENT),
+        'intro 走位期残留了上一只的例句：startRound 必须清 G.sentenceText');
+    }],
   ],
 };

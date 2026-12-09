@@ -2805,6 +2805,7 @@ function startRound(){
   // 因此不引入第二条连击事实来源。错题数/qWrong 保持按只归零——星数公式每只独立算。
   G.combo = (G.round && G.round.mode === 'battle') ? (G.round.combo || 0) : 0;
   G.question = null;
+  G.sentenceText = null;   // Task 3：intro 走位期 drawOptions 也在画，不清就残留上一只的句子
   G.round = null;   // 新怪兽 → 新 Round Runner（ask() 里懒建，整只怪兽共享，combo/错题数跨题累积）
   G.review = null;  // 教师面板切关等旁路也从这里过：任何战斗回合开始都终结复习会话
   G.options = [];
