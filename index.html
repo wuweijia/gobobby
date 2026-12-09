@@ -2529,14 +2529,17 @@ function computeLayout(){
 
   const gap = Math.max(10, Math.min(26*S, SW*0.018));
   const bandH = optH - INSET.b - GUT;
-  let cardH = Math.min(bandH * 0.72, 200*S);
+  // 答对例句行的固定预留带（Task 3 / finding 1 修正）：从 bandH 内部吸收，而不是把 y0 整体
+  // 下移——optH 在带之上还加了 INSET.b + GUT，是 webview innerHeight 虚高的安全留白，位移会
+  // 让卡片底边越过带底吃掉它。写成常量而不随「有没有句子」变化，否则卡片会在答对瞬间上下跳。
+  const sentBand = 22*S;
+  const usableH = bandH - sentBand;
+  let cardH = Math.min(usableH * 0.72, 200*S);
   let cardW = Math.min((SW*0.94 - gap*2)/3, cardH*1.72);
   cardH = Math.min(cardH, cardW*0.86);
   const totalW = cardW*3 + gap*2;
   const x0 = SX + (SW - totalW)/2;
-  // + 22*S：答对例句行的固定预留带（Task 3）。写成常量而不随「有没有句子」变化，
-  // 否则卡片会在答对瞬间上下跳一下。
-  const y0 = L.optTop + (bandH - cardH)/2 + 8*S + 22*S;
+  const y0 = L.optTop + sentBand + (usableH - cardH)/2 + 8*S;
   L.card = { w: cardW, h: cardH };
   L.options = [0,1,2].map(i => ({ x: x0 + i*(cardW+gap), y: y0, w: cardW, h: cardH }));
 
@@ -6119,7 +6122,7 @@ function drawReviewDone(){
   ctx.fillText('GREAT REVIEW!', W/2, py + panelH * 0.22);
 
   // 带名复习副行（Task 3）：夹在标题与答对数之间，坐标已是绝对的（本函数无 translate）
-  ctx.font = `800 ${Math.min(20*s, panelW*0.05)}px ${FONT}`;
+  ctx.font = `800 ${fitFontSize(praise('great-review').text, panelW*0.9, Math.min(20*s, panelW*0.05), 800)}px ${FONT}`;
   ctx.fillStyle = 'rgba(60,90,120,0.72)';
   ctx.fillText(praise('great-review').text, W/2, py + panelH * 0.31);
 

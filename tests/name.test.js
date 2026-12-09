@@ -103,5 +103,46 @@ module.exports = {
       assert.ok(!textState.slice(from).some(r => r.t === SENT),
         'intro 走位期残留了上一只的例句：startRound 必须清 G.sentenceText');
     }],
+    // Task 3 修复轮 1 / 评审 finding 1+2：例句预留带必须从带内（bandH）吸收，不能用 y0 常量下移
+    // 顶出去。optH 在 bandH 之上故意再加 INSET.b + GUT，是 webview innerHeight 虚高的安全余量
+    // （index.html:2498-2500）；+22*S 的位移把卡片底边推越带底、直接吃掉该留白。
+    // 钉住不变量：三张卡片底边 ≤ L.optTop + bandH，双朝向、例句有无皆成立，且带内布局不因
+    // 句子出现而移动（no-jump 常量预留）。bandH/S 从源码公式重算，不写死像素。
+    ['卡片底边恒在选项带内：例句预留带从带内吸收，不吃底部安全留白', () => {
+      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      const EPS = 1e-6;
+      const SENT = 'Bobby eats an apple.';
+      // 740x360 / 691x360 矮横屏（+22*S 位移的破口），360x691 / 320x568 / 768x1024 竖屏
+      for (const [vw, vh] of [[740, 360], [691, 360], [360, 691], [320, 568], [768, 1024]]) {
+        const { X, sandbox } = harness.load();
+        sandbox.window.innerWidth = vw; sandbox.window.innerHeight = vh;
+        X.resize();
+        X.Store.data = {}; X.startSelectedLevel(0); X.G.state = 'play'; X.render();
+        // resize() 的 S 公式与 LANDSCAPE 判据（index.html:2495 / 2576-2578）；
+        // harness 里 safe-area INSET 恒 0，故 bandH = optH - INSET.b - GUT = max(H*0.30, K*S)。
+        const land = vw >= vh * 1.02;
+        const s = land ? clamp(Math.min(vw / 1200, vh / 760), 0.62, 1.65)
+                       : clamp(Math.min(vw / 760, vh / 1080), 0.7, 1.6);
+        const bandH = Math.max(vh * 0.30, (land ? 128 : 150) * s);
+        const bandBottom = X.L.optTop + bandH;
+        const probe = (tag) => {
+          X.resize(); // 强制带内/带外两种句子状态下各走一次完整 computeLayout
+          const L = X.L;
+          assert.strictEqual(L.options.length, 3);
+          for (const o of L.options) {
+            assert.ok(o.y + L.card.h <= bandBottom + EPS,
+              `${vw}x${vh}（${tag}）：卡片底边 ${(o.y + L.card.h).toFixed(2)} 越过带底 ${bandBottom.toFixed(2)}，吃掉了底部安全留白`);
+          }
+          return { bottom: L.options[0].y + L.card.h, ys: L.options.map(o => o.y), cardH: L.card.h };
+        };
+        X.G.sentenceText = null;
+        const noSent = probe('无例句');
+        X.G.sentenceText = SENT;
+        const withSent = probe('有例句');
+        // no-jump：预留带是常量，句子出现与否卡片位置一律不动
+        assert.deepStrictEqual(withSent.ys, noSent.ys, `${vw}x${vh}：句子出现时卡片发生了跳动`);
+        assert.strictEqual(withSent.cardH, noSent.cardH, `${vw}x${vh}：句子出现时卡片高度发生了跳动`);
+      }
+    }],
   ],
 };
