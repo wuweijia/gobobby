@@ -17,8 +17,10 @@ function extractScript(html){
 // Task 11 追加 miniInQuiz/CLEAR_INERT_ALPHA（通关页判定/惰性卡的可观测真源）。
 // Task 5 追加 setTeacherPanel：名字输入框用例直接调开/关入口（此前面板用例都走
 // G.teacher 置位或齿轮长按，未导出过该函数——brief「无需改 EXPORTS」的前提有误）。
+// Task 6 追加 NAMED_LINES：带名音频覆盖用例要遍历全部表扬语键（硬编码键名等于
+// 新增一条表扬语时无人检查它有没有 mp3，正是本次修掉的缺陷）。
 const EXPORTS = '{G,Store,BANK,LEVELS,ALL_WORDS,PALETTES,LEVEL_MONSTERS,REVIEW_STEPS,' +
-  'wordUsable,picKey,artLen,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,optionCount,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel}';
+  'wordUsable,picKey,artLen,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,optionCount,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel,NAMED_LINES}';
 
 function load(opts){
   opts = opts || {};

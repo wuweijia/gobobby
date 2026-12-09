@@ -1,5 +1,9 @@
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const harness = require('./harness');
+// 与 tools/gen-audio.py:27 / index.html 的 Pron.slug 同一规则
+const audioSlug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 module.exports = {
   name: 'name',
   cases: [
@@ -170,6 +174,23 @@ module.exports = {
       assert.strictEqual(X.Store.settings.name, 'Mia', '必须写盘');
       X.setTeacherPanel(false);
       assert.strictEqual(sandbox.document.getElementById('nameInput'), null, '关闭必须移除节点');
+    }],
+    ['每条表扬语的两种发声文本都必须有 mp3（防混声降级）', () => {
+      const { X } = harness.load();
+      const keys = Object.keys(X.NAMED_LINES);
+      assert.strictEqual(keys.length, 4, '表扬语键数变了，音频额度需同步核查');
+      const missing = [];
+      for (const key of keys){
+        X.Store.settings = {};
+        const named = X.praise(key).sayText;
+        X.Store.settings = { name: 'Mia' };
+        const plain = X.praise(key).sayText;
+        for (const t of [named, plain]){
+          if (!fs.existsSync(path.join(__dirname, '..', 'audio', 'us', audioSlug(t) + '.mp3')))
+            missing.push(key + ' -> ' + t);
+        }
+      }
+      assert.deepStrictEqual(missing, [], '以下发声文本无 mp3，会永久走浏览器 TTS');
     }],
   ],
 };

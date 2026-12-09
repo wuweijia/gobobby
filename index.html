@@ -2239,7 +2239,7 @@ const Speech = (() => {
 //       文件缺失或播放失败自动回退浏览器 SpeechSynthesis，保证离线/漏拷目录也不哑 =====
 const Pron = (() => {
   const BASE = 'audio/us/';
-  const AV = 'el4';               // 音频批次号：tools/gen-audio.py 每次重生成后自动 +1，用于击穿 PWA 缓存
+  const AV = 'el5';               // 音频批次号：tools/gen-audio.py 每次重生成后自动 +1，用于击穿 PWA 缓存
   const QS = /^https?:$/.test(location.protocol) ? '?v=' + AV : '';   // file:// 下查询串会打断本地文件查找
   const miss = {};                 // slug→true：该音频不可用，后续不再尝试
   let cur = null;

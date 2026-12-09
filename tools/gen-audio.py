@@ -18,9 +18,15 @@ SIMILARITY = 0.80
 CONCURRENCY = 4
 
 # 固定短语（与游戏内 Speech.say 文本保持一致）
+# Bobby 个性化追加 5 条：无名版 "Great review!" 是改名孩子实际会念的文本（此前只存在于
+# NAMED_LINES 的 plain 里，既无音频又会永久降级到浏览器 TTS）；四条 named 版只服务默认名。
+# 游戏侧只有 NAMED_LINES 白名单内的四种表扬语会带名发声，文本必须与此处逐字一致，
+# 否则 slug 对不上 → Pron 记 miss 并永久降级到浏览器 TTS（混声）。
 PHRASES = [
     "Great job!", "Oh no! Try again!", "Oops, try again!", "Ouch!",
     "Golden beam unlocked!", "Awesome!", "Level clear!", "You did it!",
+    "Great review!",
+    "Great job, Bobby!", "Level clear, Bobby!", "You did it, Bobby!", "Great review, Bobby!",
     "Level 1", "Level 2", "Level 3", "Level 4", "Level 5", "Level 6", "Level 7",
 ]
 
