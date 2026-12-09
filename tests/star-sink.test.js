@@ -386,11 +386,12 @@ module.exports = {
       assert.strictEqual(lay.overflow, 0, '正好满条不算溢出');
       assert.ok(!textLog.slice(t0).some(t => /^\+\d+$/.test(t)), '满条不得画 +N 溢出标签');
     }],
-    // T10 Minor-3：text 模式数字读数的测量左缘不得压上心形带（心形 :4262-4269，读数 :4339-4346）。
-    // harness 的 measureText = len*10 与字号无关（保守高估），所以这条断言钉的是"右锚点 + 文本
-    // 宽度"，钉不了字号预留本身（预留已改按星区左缘 areaX 量，见 drawHud 与报告）。320×568 /
-    // 375×812 两档心形带自身越出白条右缘（报告 §5-2 既有现象）：条内任何摆位都无解，几何断言
-    // 只在"白条装得下整段心形带"的视口上执行，窄屏留给真机清单复核。
+    // T10 Minor-3（Task 1 修订）：text 模式数字读数的测量左缘不得压上心形带。
+    // 原用例按 barX + 100*s 死区公式钉 heartsRight；hudHeartsLayout 落地后心形带从胶囊
+    // 左内缘起分配、星条 areaX 跟随心形右缘，470/500 两档因此从 text 翻成 pips，旧公式
+    // 成了钉死区几何的幻影位置——改读 G.hudHearts.hpRight（真实绘制的右缘），断言本身
+    // （读数实测左缘 >= 心形右缘）不放宽。跳过条件同步换成"读数自己就装不进胶囊"
+    // （320×568 档 harness 保守实测宽 60 > 胶囊内宽，条内任何摆位都无解，留给真机清单）。
     ['text 模式数字读数左缘不与心形带重叠（T10 Minor-3）', () => {
       const { X, sandbox } = harness.load();
       let checked = 0;
@@ -401,13 +402,13 @@ module.exports = {
         X.render();
         const lay = plain(X.G.starLayout);
         if (!lay || lay.mode !== 'text') continue;   // pips 模式几何由 starStripLayout 用例锁
-        const s = lay.s, barX = lay.barX, barW = lay.barW, maxHp = X.G.maxHp;
-        const heartsRight = barX + 100*s + (maxHp - 1) * 28*s + 11*s;   // 最后一颗心的右缘（半径 ~11*s）
-        if (heartsRight > barX + barW) continue;     // 心形带越出白条：既有现象，不是读数摆位的错
+        const hl = plain(X.G.hudHearts);
+        assert.ok(hl, w + 'x' + h + ' text 模式必须写出心形带几何（G.hudHearts）');
         const txt = '★ ' + lay.total + '/' + lay.maxStars;
-        const leftEdge = (barX + barW - 14*s) - txt.length * 10;        // 右对齐锚点 − harness 实测宽度
-        assert.ok(leftEdge >= heartsRight - 1e-6,
-          w + 'x' + h + ' 读数压上心形带：leftEdge=' + leftEdge.toFixed(1) + ' < heartsRight=' + heartsRight.toFixed(1));
+        const leftEdge = hl.readX - txt.length * 10;                     // 右对齐锚点 − harness 实测宽度
+        if (leftEdge < lay.barX) continue;           // 读数自身越出胶囊：harness 保守高估，不是摆位的错
+        assert.ok(leftEdge >= hl.hpRight - 1e-6,
+          w + 'x' + h + ' 读数压上心形带：leftEdge=' + leftEdge.toFixed(1) + ' < hpRight=' + hl.hpRight.toFixed(1));
         checked++;
       }
       assert.ok(checked >= 1, '至少一个视口真的执行了几何断言，否则这条测试是死的');
