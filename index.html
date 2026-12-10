@@ -3927,10 +3927,18 @@ function drawParticles(){
 }
 
 // 闯关区域：每打败一只怪兽前进到一个新区域（天空/山丘/地面/景物整体换色）
+// §P2-1：3 套 → 5 套。7 关循环下，3 套意味着每次进 L1 都是同一片草地，打到第三只之后"前进"只剩重复。
+// 新增两套都是明亮系（不做夜景：暗场景对 3–6 岁是观感风险，而且氛围层本来靠压暗制造紧张，
+// 底色再暗就没得压了）。两套的取舍按 tests/zones.test.js 的两条锁反推：整板两两距离 ≥22，
+// 且"天空顶或地面"至少一个主带差得明显——樱花坡靠粉/金的天空顶分开，沙丘靠地平线的暖霾分开。
 const ZONES = [
   { sky: ['#7ecbff', '#bfeaff', '#e9fbe4', '#d8f5c2'], hill: '#a7e98a', hill2: '#8fdf74', g0: '#7ed957', g1: '#4fb83f', leaf: '#4db552', leaf2: '#7ed957', trunk: '#8a5a34', tuft: '#3fa332' },
   { sky: ['#ff9d6b', '#ffd9a0', '#fff3d6', '#ffe9c2'], hill: '#e8c46b', hill2: '#d9a94f', g0: '#f0d080', g1: '#d9a94f', leaf: '#e09b4a', leaf2: '#f0c979', trunk: '#7a4a2a', tuft: '#c98f3f' },
-  { sky: ['#8fd0ff', '#d6f0ff', '#f2fbff', '#e8f7ff'], hill: '#dff0fa', hill2: '#c6e2f0', g0: '#f4fbff', g1: '#d3e6f0', leaf: '#9fd4e8', leaf2: '#cfeaf5', trunk: '#6f8291', tuft: '#a9cfe0' }
+  { sky: ['#8fd0ff', '#d6f0ff', '#f2fbff', '#e8f7ff'], hill: '#dff0fa', hill2: '#c6e2f0', g0: '#f4fbff', g1: '#d3e6f0', leaf: '#9fd4e8', leaf2: '#cfeaf5', trunk: '#6f8291', tuft: '#a9cfe0' },
+  // 樱花坡：粉顶天空 + 玫瑰色山坡，树冠是花团（leaf2 是高光侧的那一团）
+  { sky: ['#ffcfe6', '#ffdfef', '#fff5fa', '#fbe3f0'], hill: '#f4aecb', hill2: '#e08cb2', g0: '#f6c6dc', g1: '#d78fb4', leaf: '#f5a3c4', leaf2: '#ffd9e8', trunk: '#8a5a64', tuft: '#d97fa8' },
+  // 沙丘：蓝天配暖沙（正午的沙漠比黄昏的沙漠好认），地平线那一档收成沙霾是它和冰雪区唯一的强区别
+  { sky: ['#79bdf7', '#cfeeff', '#f6fbff', '#ffe9b8'], hill: '#f7e2b4', hill2: '#e8cfa0', g0: '#fbeecb', g1: '#d9bd8c', leaf: '#cfae6b', leaf2: '#eddcb0', trunk: '#a8794a', tuft: '#c9a86b' }
 ];
 function hexLerp(a, b, t){
   const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
@@ -3939,8 +3947,11 @@ function hexLerp(a, b, t){
   const bl = Math.round(lerp(pa & 255, pb & 255, t));
   return '#' + ((1 << 24) + (r << 16) + (g << 8) + bl).toString(16).slice(1);
 }
+// JS 的 % 会保留负号（-1 % 5 === -1），所以取模前先绕回正区间：
+// zoneMix 每帧都被 drawSky 调用，一旦拿到 undefined 就是整块画布每帧抛，孩子看到的是黑屏。
+function zoneAt(i){ const n = ZONES.length; return ZONES[((i % n) + n) % n]; }
 function zoneMix(){
-  const A = ZONES[G.zoneFrom % ZONES.length], B = ZONES[G.zoneTo % ZONES.length];
+  const A = zoneAt(G.zoneFrom), B = zoneAt(G.zoneTo);
   const t = (G.state === 'advance' && G.adv) ? easeInOut(clamp(G.adv.t / ADVANCE_DUR, 0, 1)) : 1;
   const mix = (k) => typeof A[k] === 'string' ? hexLerp(A[k], B[k], t) : A[k].map((c, i) => hexLerp(c, B[k][i], t));
   return { sky: mix('sky'), hill: mix('hill'), hill2: mix('hill2'), g0: mix('g0'), g1: mix('g1'),
