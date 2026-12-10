@@ -156,22 +156,27 @@ module.exports = {
       assert.strictEqual(h.audioLog.length, 2, '第二次出题不得重复预热同一批文件：' + JSON.stringify(h.audioLog));
     }],
 
-    // P8 通关页 mini：显示 10 张回顾卡，判定集只有 ≤3 张（RULING T7-7）。
+    // P8 通关页 mini：网格最多 12 张卡，判定集只有 ≤3 张（RULING T7-7）。
     // 只 warm 判定集 —— 集外的惰性卡点了只重听、永远不会被"要求去点"。
+    // 2026-12-11 判定集换源：来自「本关以外的到期旧词」（Store.dueWords），所以词必须是真词库对象。
     ['P8 mini 只预热判定集，集外惰性卡不发请求', () => {
       const h = harness.load(); const X = h.X; X.Store.data = {};
-      const words = ['apple','banana','orange','grape','lemon','melon','peach','plum','pear','kiwi']
-        .map(w => ({ w, es:['🍎'] }));
-      X.G.levelWords = words;
-      X.G.lastWordsRef = words.slice(0, 3);   // showClear 的判定集来源：刚被击败那只的词表
+      const pool = X.LEVELS.flatMap(l => l.groups.flatMap(g => X.BANK[g] || []));
+      const uniq = [...new Map(pool.filter(X.wordUsable).map(w => [w.w, w])).values()];
+      const older = uniq.slice(0, 3);                       // 到期旧词 → 判定集
+      const level = uniq.slice(3, 13);                      // 本关 10 词 → 回顾墙
+      older.forEach(w => { X.Store.data[w.w] = { seen:1, ok:1, streak:0, stage:1, due: h.getNow() - 1000 }; });
+      level.forEach(w => { X.Store.data[w.w] = { seen:1, ok:1, streak:0, stage:1, due: h.getNow() + 6e5 }; });
+      X.G.levelWords = level.slice();
+      X.G.lastWordsRef = level.slice(0, 3);   // 只喂庆祝页连读，不再决定判定集
       X.G.stars = 3;
       reset(h);
       X.showClear();
       const qz = X.G.clear.quiz;
       const judged = qz.round.words.map(w => w.w);
-      assert.ok(judged.length >= 1 && judged.length <= 3, '判定集仍受 MINI_QUIZ_MAX 约束');
+      assert.strictEqual(judged.length, 3, '判定集仍受 MINI_QUIZ_MAX 约束');
       judged.forEach(w => assert.strictEqual(nOf(h.audioLog, w), 1, '判定集里的卡都可能被点，应预热：' + w));
-      words.filter(w => judged.indexOf(w.w) < 0).forEach(w =>
+      level.filter(w => judged.indexOf(w.w) < 0).forEach(w =>
         assert.strictEqual(nOf(h.audioLog, w.w), 0, '判定集外的卡不该发请求：' + w.w));
       assert.ok(judged.every(w => X.miniInQuiz(qz, { w })), '用例的判定集口径应与 miniInQuiz 一致');
     }],

@@ -247,32 +247,42 @@ module.exports = {
       } finally { X.LEVELS[0].groups = saved; }
     }],
 
-    // ===== 通关页 10 卡网格（RULING T11-4）=====
-    ['clear 回顾 10 卡：网格底边在六档视口都压在按钮行顶边之上（rect 钉死）', () => {
-      const { X, sandbox } = harness.load();
+    // ===== 通关页网格（RULING T11-4）=====
+    // 2026-12-11 判定集换源后网格上限 12 张（3 考点 + 9 回顾）：10 与 12 在 cols=3 下同占 4 行，
+    // 两档都必须在六档视口里压得住按钮行顶边，卡片几何不得因为多了 2 张就崩。
+    ['clear 回顾网格 10/12 卡：底边在六档视口都压在按钮行顶边之上（rect 钉死）', () => {
+      const { X, sandbox, getNow } = harness.load();
       X.Store.data = {}; X.Store.meta = EMPTY(); X.G.soundOn = false;
       X.G.levelIdx = 0; X.G.hp = X.G.maxHp;
-      const ws = usableWords(X, 10);
-      for (const [w, h] of [[320, 568], [375, 812], [768, 1024], [1024, 768], [1280, 800], [900, 300]]){
-        sandbox.window.innerWidth = w; sandbox.window.innerHeight = h;
-        X.resize();
-        X.G.levelWords = ws.slice();
-        X.G.lastWordsRef = ws.slice(7);           // 判定集 = 末尾 3 词（刻意与显示集头部错开）
-        X.showClear();
-        for (let i = 0; i < 80; i++) X.update(0.05, 0.05);   // 4s：10 张卡的 stagger 全部出场
-        X.render();
-        const rects = plain(X.G.clearRects.words);
-        assert.strictEqual(rects.length, 10, w + 'x' + h + ' 十张回顾卡都要写出命中矩形');
-        assert.ok(rects.every(r => r.w > 0 && r.h > 0), w + 'x' + h + ' 卡片矩形塌成零：' + JSON.stringify(rects[0]));
-        const bottom = Math.max(...rects.map(r => r.y + r.h));
-        const next = plain(X.G.clearRects.next), levels = plain(X.G.clearRects.levels);
-        assert.ok(bottom <= next.y + 1e-9,
-          w + 'x' + h + ' 第 4 行底边越压 NEXT LEVEL：bottom=' + bottom.toFixed(1) + ' > next.y=' + next.y.toFixed(1));
-        assert.ok(bottom <= levels.y + 1e-9,
-          w + 'x' + h + ' 第 4 行底边越压 LEVELS：bottom=' + bottom.toFixed(1) + ' > levels.y=' + levels.y.toFixed(1));
-        assert.ok(bottom >= X.G.clearRects.star.y,
-          w + 'x' + h + ' 网格被挤到星线之上：bottom=' + bottom.toFixed(1) + ' < star.y=' + X.G.clearRects.star.y.toFixed(1));
-        // 星条读数仍是 n/12（Task 10 契约在本 Task 的渲染里不得回退）
+      const uniq = usableWords(X, 13);
+      const ws = uniq.slice(0, 10);
+      const older = uniq.slice(10);
+      for (const [label, quiz, cards] of [['无到期旧词 → 10 张回顾', [], 10], ['3 个到期旧词 → 12 张', older, 12]]){
+        X.Store.data = {};
+        ws.forEach(w => { X.Store.data[w.w] = { seen:1, ok:1, streak:0, stage:1, due: getNow() + 6e5 }; });
+        quiz.forEach(w => { X.Store.data[w.w] = { seen:1, ok:1, streak:0, stage:1, due: getNow() - 1000 }; });
+        for (const [vw, vh] of [[320, 568], [375, 812], [768, 1024], [1024, 768], [1280, 800], [900, 300]]){
+          sandbox.window.innerWidth = vw; sandbox.window.innerHeight = vh;
+          X.resize();
+          X.G.levelWords = ws.slice();
+          X.G.lastWordsRef = ws.slice(7);
+          X.showClear();
+          assert.strictEqual(X.G.clear.words.length, cards, label + ' 网格张数');
+          for (let i = 0; i < 80; i++) X.update(0.05, 0.05);   // 4s：全部卡出场
+          X.render();
+          const rects = plain(X.G.clearRects.words);
+          assert.strictEqual(rects.length, cards, label + ' 在 ' + vw + 'x' + vh + ' 每张卡都要写出命中矩形');
+          assert.ok(rects.every(r => r.w > 0 && r.h > 0), vw + 'x' + vh + ' 卡片矩形塌成零：' + JSON.stringify(rects[0]));
+          const bottom = Math.max(...rects.map(r => r.y + r.h));
+          const next = plain(X.G.clearRects.next), levels = plain(X.G.clearRects.levels);
+          assert.ok(bottom <= next.y + 1e-9,
+            label + ' 在 ' + vw + 'x' + vh + ' 第 4 行底边越压 NEXT LEVEL：bottom=' + bottom.toFixed(1) + ' > next.y=' + next.y.toFixed(1));
+          assert.ok(bottom <= levels.y + 1e-9,
+            label + ' 在 ' + vw + 'x' + vh + ' 第 4 行底边越压 LEVELS：bottom=' + bottom.toFixed(1) + ' > levels.y=' + levels.y.toFixed(1));
+          assert.ok(bottom >= X.G.clearRects.star.y,
+            label + ' 在 ' + vw + 'x' + vh + ' 网格被挤到星线之上：bottom=' + bottom.toFixed(1) + ' < star.y=' + X.G.clearRects.star.y.toFixed(1));
+          // 星条读数仍是 n/12（Task 10 契约在本 Task 的渲染里不得回退）
+        }
       }
     }],
     ['回顾 slice 提到 10：levelWords 超过 10 词时截到 10（showClear 侧）', () => {
@@ -295,26 +305,31 @@ module.exports = {
 
     // ===== 判定 vs 惰性（RULING T11-5）=====
     ['集外回顾卡以 CLEAR_INERT_ALPHA 绘制，判定集内不降（miniInQuiz 唯一真源）', () => {
-      const { X, alphaLog } = harness.load();
+      const { X, alphaLog, getNow } = harness.load();
       X.Store.data = {}; X.Store.meta = EMPTY(); X.G.soundOn = false;
-      const ws = usableWords(X, 10);
+      const uniq = usableWords(X, 13);
+      const ws = uniq.slice(0, 10);
+      const older = uniq.slice(10);                         // 本关以外的到期旧词 = 判定集
+      ws.forEach(w => { X.Store.data[w.w] = { seen:1, ok:1, streak:0, stage:1, due: getNow() + 6e5 }; });
+      older.forEach(w => { X.Store.data[w.w] = { seen:1, ok:1, streak:0, stage:1, due: getNow() - 1000 }; });
       X.G.levelWords = ws.slice();
       X.G.lastWordsRef = ws.slice(7);
       X.G.levelIdx = 0; X.G.hp = X.G.maxHp;
       X.showClear();
       for (let i = 0; i < 80; i++) X.update(0.05, 0.05);
-      const live = ws.filter(w => X.miniInQuiz(X.G.clear.quiz, w));
+      const live = X.G.clear.words.filter(w => X.miniInQuiz(X.G.clear.quiz, w));
       assert.strictEqual(live.length, 3, '判定集最多 3 词（RULING T7-7 的既有语义）');
+      assert.ok(live.every(w => older.some(o => o.w === w.w)), '亮的必须正是那 3 个到期旧词');
       assert.ok(typeof X.CLEAR_INERT_ALPHA === 'number' && X.CLEAR_INERT_ALPHA > 0 && X.CLEAR_INERT_ALPHA < 0.6,
         '惰性 alpha 必须是显著可见的减淡常数');
       const t0 = alphaLog.length;
       X.render();
       const log = alphaLog.slice(t0);
       const inertN = X.G.clearRects.words.length - live.length;
-      assert.strictEqual(X.G.clearRects.words.length, 10, '本用例前提：10 张卡都已出场');
+      assert.strictEqual(X.G.clearRects.words.length, 12, '用例前提：3 考点 + 9 回顾 = 12 张卡都已出场');
       const dimmed = log.filter(a => a === X.CLEAR_INERT_ALPHA).length;
       assert.strictEqual(dimmed, inertN,
-        '集外 7 张卡必须逐张降 alpha、集内 3 张不许降（实得 ' + dimmed + ' 次惰性写入）');
+        '集外 9 张卡必须逐张降 alpha、集内 3 张不许降（实得 ' + dimmed + ' 次惰性写入）');
     }],
 
     // ===== Boss 体型进渲染（RULING T11-1）=====

@@ -123,6 +123,36 @@ recover 重读该词 → 下一词。一只怪兽 = 3 词(Boss 4 词),一关 = 3
     （`opts:3 / correct:1`）；320×568 窄视口下大卡约 179×154 CSS px（远高于 44px 可点地板）；
     console 除 `navigator.vibrate` 被自动化上下文拦截外无 error/warn。
   - 仍未验：呼吸是否足以让 3 岁孩子读懂"点它"、大卡消失到拳头落点那 0.1–0.2s 是否显空——真机验收项。
+- **2026-12-11 用户试玩修订｜通关页小测改考更早的到期词**：上一条把首遇格的送分题拆了，用户接着把
+  同一条批评推广到整条链路——"每次都先看到了 图片 听到了音频 然后答案就是看到的图片"。逐处核查后，
+  庆祝页（`LISTEN · TAP A WORD`）与复习页都不考孩子，战斗三选一也没有目标图预告，**唯一剩下的送分链
+  是通关页 mini**：判定集来自 `G.lastWordsRef`（刚打败那只的前 ≤3 词），而这些词一分钟前刚被展示、朗读、
+  答过，卡还摊在同一屏上。修法是把判定集**换源**而不是把卡藏起来（3–6 岁不识字，卡必须常驻才有意义）：
+  - 新增 `miniOlderWords(excludeWords, n)`：从 `Store.dueWords(CLEAR_GRID_MAX)` 里剔掉本关回顾词，取前
+    `MINI_QUIZ_MAX` 个，再经 `WORD_INDEX` 映射回词库规范对象（`dueWords` 返回的是 `{w,due,...}` 副本；
+    映射回去才能让判定集与回顾卡、`Pron` 预热键共用同一引用，也守住 `startMini` "按引用交给内核"的契约）。
+    原 `miniQuizWords` 就此退役删除。
+  - 本关的词只当**回顾墙**：以 `CLEAR_INERT_ALPHA` 惰性绘制，点了只重听、永不判题（`miniInQuiz` 仍是唯一真源）。
+  - 无到期旧词 → 判定集为空 → `startMini` 直接 `done`，整页降级为纯回顾（`drawMiniCaption` 落 `REVIEW`）。
+    刻意**不退回**去考刚喂过的词凑题——与初见拍"只教不考"是同一条口径。
+  - 几何不破线：`CLEAR_GRID_MAX = 12`（3 列 × 4 行）。`ceil(10/3) = ceil(12/3) = 4`，所以 RULING T11-4 那套
+    从按钮顶边反推的行距/卡高预算一字不动就装得下 3 张考点卡，卡片尺寸与改前完全一致。
+  - 考点卡位置走 `shuffle`：否则"亮着的三张恒在第一行"本身就是一条新的位置捷径，孩子绕开检索也能答。
+  - 补救页 `beginRemedy` 仍用 `miniMostMissed`（考本局错得最多的词）——那些词是**答错过**的，不存在送分，
+    本次不动。
+  - 测试：`node tests/run.js` **240 passed / 0 failed**。连带更新的夹具：`tests/mini.test.js` 的 `clearHost`
+    拆成"到期旧词 + 刚答完的本关词"两堆（`seedJustAnswered` / `recapOf`），`tests/prefetch.test.js` P8 与
+    `tests/boss.test.js` 的惰性 alpha 用例同样换源；`tests/boss.test.js` 的网格用例扩成 **10 卡与 12 卡两档
+    × 六档视口**。跨 realm 教训：`round.words` 是 vm realm 的数组，`assert.deepStrictEqual` 会连原型一起比
+    （内容相同也判不等），必须先 `Array.from` 拷成宿主数组。
+  - 真浏览器（内置 Chromium，`file://`）取证：判定集 3 词落在第 3–4 行（`squid`/`shrimp`/`peanut`，与本关
+    词零重叠），网格 12 张 119×62.3 CSS px、末行底边 647.5 ≤ 按钮顶 667；点回顾卡 `cow` → `answered:0`、
+    `resolved` 空、SRS 一字不动；点考点卡 `peanut` → `answered:1`、`resolved:{peanut:'ok'}`、`due` 顺延
+    +737s、`ok 1→2`、`stage` 仍 0、`hp/combo/怪兽血` 零污染、游标推进到 `squid`；把所有词 due 推到未来后
+    重开通关页 → 10 张全惰性、指令行实页文本为 `REVIEW`、点击只重听、页面不自动跳走。取证前备份三项存档、
+    结束原样写回并重载逐字节比对一致（43 词 / stars 84）。
+  - 仍未验：真机上"考点卡混在惰性卡里"孩子是否读得出该点哪张（沙箱与截图只能证对比度成立）；以及当前
+    存档几乎全是"明天到期"的词，**首几天通关页大概率只显示 `REVIEW`**——这是设计后果，不是 bug。
 
 ### P0-3 怪兽「招式表」:造型即性格
 

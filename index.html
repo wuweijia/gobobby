@@ -3288,12 +3288,14 @@ const CHEER_END_BEAT = 1.0;   // 三个词读完后的停留（秒），再进�
 // 庆祝页"绝不卡住"的兜底：连续这么多秒没有任何新词被读出（c.readIdx 不变）才强制前进。
 // 必须大于一个词的合法最坏节奏：单文件看门狗 5s + CHEER_GAP + 一次点卡重听排队（≤5s）≈ 11s。
 const CHEER_STALL_MAX = 20;
-// Task 11（RULING T11-5）：通关页最多显示 10 张回顾卡，但 mini 只判 ≤3 词（RULING T7-7）。
-// 判定集**之外**的卡只陪读/重听、不参与判题——绘制时降到这个 alpha，让 3 张活卡成为
+// Task 11（RULING T11-5）：通关页网格上限 12 张（3 列）。12 与修订前的 10 在 cols=3 下同占
+// 4 行（ceil(10/3)=ceil(12/3)=4），所以 RULING T11-4 那套行距/卡高预算一字不动就装得下 3 张考点卡。
+// 判定集**之外**的卡只陪读/重听、不参与判题——绘制时降到这个 alpha，让考点卡成为
 // "LISTEN · TAP THE WORD" 指令下唯一显眼的目标。判定集真源仍是 miniInQuiz，不开第二份名单。
+const CLEAR_GRID_MAX = 12;
 const CLEAR_INERT_ALPHA = 0.42;
 
-// 装上 mini 轮：词表按引用交给内核，只读不改（dueWords 的对象与 BANK 共享 es 数组）
+// 装上 mini 轮：词表按引用交给内核，只读不改（两个宿主的判定集都是词库里的规范对象，非 dueWords 副本）
 function startMini(words){
   const list = words || [];
   const qz = { round: makeRound({ words: list, mode:'mini' }), cur: list[0] || null,
@@ -3304,7 +3306,7 @@ function startMini(words){
   // 不给点不到的卡发请求。startMini 是 clear/remedy 两个宿主共用的构造点，且此刻词表已知。
   // M-2b：先过 w 再进 miniInQuiz；谓词内部对 x 同样过空 —— some() 会先撞上词表里的空位，
   // 少一边守卫都是当场抛出（startMini 由 showClear/beginRemedy 内联调用；cheer 已改成连读，不走这里）。当前不可达：
-  // missedThisRun 与 miniQuizWords 只会吐真对象，所以这是把两侧守卫都写对，不是修一个已证的崩溃。
+  // missedThisRun 与 miniOlderWords 只会吐真对象，所以这是把两侧守卫都写对，不是修一个已证的崩溃。
   list.forEach(w => { if (w && miniInQuiz(qz, w)) Pron.prefetch(w.w); });
   return qz;
 }
@@ -3316,10 +3318,18 @@ function miniInQuiz(qz, wordObj){
   return !!(qz && qz.round && qz.round.words.some(x => x && x.w === wordObj.w));
 }
 
-// 取判定集：最多 MINI_QUIZ_MAX 个词（返回新数组，不动原列表、更不动词的 es 数组）
-function miniQuizWords(words, n){
-  const cap = n || MINI_QUIZ_MAX;
-  return (words || []).slice(0, cap);
+// 取通关页的判定集：本关以外的到期旧词，最多 MINI_QUIZ_MAX 个。
+// 2026-12-11 用户试玩修订——刚打败那只的词一分钟前才展示、朗读、答过，再摊在屏幕上考它等于送分。
+// Store.dueWords 返回的是 Object.assign({w,due}, 词) 的**副本**，这里过一遍 WORD_INDEX 映射回词库
+// 规范对象：判定集与回顾卡、与 Pron 的预热键都共用同一份引用，drawReviewCard 的读写字段也一致。
+// 返回空数组是合法结果（无到期旧词）：startMini 直接把会话置 done，通关页降级成纯回顾墙，绝不退回去
+// 拿刚喂过的词凑题——与初见拍"只教不考"同一条口径。
+function miniOlderWords(excludeWords, n){
+  const skip = new Set((excludeWords || []).map(w => w && w.w));
+  return Store.dueWords(CLEAR_GRID_MAX)
+    .filter(w => !skip.has(w.w))
+    .slice(0, n || MINI_QUIZ_MAX)
+    .map(w => WORD_INDEX.get(w.w) || w);
 }
 
 // 按"错得最多"排判定集（补救页用）：miss = 本局 total - ok，同分保持原顺序（sort 稳定）。
@@ -3597,12 +3607,16 @@ function showClear(){
   // 重打同一关再攒一次星是允许的；阶梯阈值按 Task 8 契约原样保留，不迁就 12 星容量（RULING T10-3）改数值。
   const res = Store.addStars(G.stars || 0);
   G.clearUnlock = res.newlyUnlocked.slice();
-  // 本关学过的词是 10 张回顾卡（Task 11：3+3+4，Boss 的第 4 词也在内），但主动检索（spec 4.4）
-  // 只考**刚打败那只**的前 ≤3 个词：RULING T7-7 + MINI_QUIZ_MAX。G.lastWordsRef 由 startRound
-  // 写入，showClear 是第 3 只（Boss）被击败后调的，此刻它正是那只的词表；
-  // 集外卡在 drawClear 以 CLEAR_INERT_ALPHA 画惰性态（RULING T11-5）。页面不自动跳转。
-  const words = G.levelWords.slice(0, 10);
-  const quizWords = miniQuizWords(G.lastWordsRef && G.lastWordsRef.length ? G.lastWordsRef : words);
+  // 本关学过的词是回顾墙（Task 11：3+3+4，Boss 的第 4 词也在内），点了只重听、永不判题。
+  // 2026-12-11 用户试玩修订：主动检索（spec 4.4）**不再考刚打败那只的词**——那些词一分钟前才
+  // 展示、朗读、答过，图还摊在屏幕上，考它没有记忆负荷。判定集改成本关以外的到期旧词
+  // （≤MINI_QUIZ_MAX，RULING T7-7）：考的是"该忘的时候还记得"的词，答对才真正顺延 due。
+  // 无到期旧词 → 判定集空 → 整页降级为纯回顾（drawMiniCaption 落 'REVIEW'），不凑送分题。
+  // 网格 3 考点 + 9 回顾 = CLEAR_GRID_MAX(12) 张，与改前 10 张同占 4 行，RULING T11-4 预算不破；
+  // 考点卡位置打乱，否则"亮着的一直在第一行"本身就是新的送分捷径。集外卡以 CLEAR_INERT_ALPHA 画惰性态。
+  const recap = G.levelWords.slice(0, 10);
+  const quizWords = miniOlderWords(recap);
+  const words = shuffle(quizWords.concat(recap.slice(0, CLEAR_GRID_MAX - quizWords.length)));
   G.clear = { t: 0, words, spoken: 0, quiz: startMini(quizWords) };
   G.clearRects = {};
   G.ultra.pose = 'victory';
