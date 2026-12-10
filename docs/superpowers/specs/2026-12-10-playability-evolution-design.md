@@ -296,6 +296,21 @@ recover 重读该词 → 下一词。一只怪兽 = 3 词(Boss 4 词),一关 = 3
 - 验收:name 套件断言 ① 变体文字不请求不存在的 mp3;② 轮换不连续重复。
 - 成本:极小。
 
+#### M5 落地记录(2026-12-11 · P2-2)
+
+- **实现**：
+  - `NAMED_LINES` 只为**真的上屏**的两个键各加 2 条 `vars`（周期 3）：`you-did-it` = `{n} did it! / Super, {n}! / Wow, {n}!`；`great-review` = `{n}, great review! / {n} remembered! / Well done, {n}!`。`great-job` 与 `level-clear` 的 `.text` 全文件无消费者，**刻意不加**（加了就是没人读的死数据，且会诱导后来者把变体接去发声）。
+  - `praise(key, seq)`：`seq` 缺省即 0 = 原句，负数先绕回正区间再取模；`.sayText` 与 `seq` **完全无关**，恒等于 `named`/`plain`。
+  - 三个上屏调用点接上序号：庆祝副行与护盾句用 `G.roundNo - 1`（关内序号，第 1 只仍是原句），复习结束页用 `Store.meta.reviewStickers || 0`（跨局累计贴纸数）。
+  - 四个发声调用点（`Pron.say` ×2、`Pron.seq` ×1 的两条）一律**不带 seq**，保持原样。
+- **裁定 P2-2-1｜用 `vars` 而不是新增 key**：`tests/name.test.js` 的 `keys.length === 4` 是**音频额度锁**（新 key = 新 mp3 授权，而生成音频必须用户当次点头）。变体只活在屏幕侧，额度锁、`audio/us` 目录、`tools/gen-audio.py` 全都不动 → 本条**零新音频**。
+- **裁定 P2-2-2｜复习页序号取跨局累计贴纸数，不取 `G.review.groupIdx`**：`reviewDone` 页只在整轮复习结束时出现一次，那一刻 `groupIdx === queue.length`；而本会话答对题数（`rv.stickers`）几乎每天都是同一个数 → 两句都会锁死在同一档。累计贴纸数每贴一张 +1，天然逐次换行。
+- **裁定 P2-2-3｜变体不得比原句长**：窄屏上 `fitTextSize` 撞到 12px 地板仍超宽就**整行不画**（§4.3 既有裁定）。真机已验的是原句的宽度，所以变体长度必须 ≤ 原句，否则等于在 320 宽上悄悄删掉表扬行。已钉成断言。
+- **测试**：`node tests/run.js` → **233 passed / 0 failed**（新增 `tests/praise-variants.test.js` 7 条）。锁：① `sayText` 对 7 个 seq（含 -1/99）恒定、缺省回原句、无 vars 的键不轮换；② 发声集合仍是 `tools/gen-audio.py` 那 8 条且逐条 `fs.existsSync` 有 mp3，4 条变体句的 slug **一律无 mp3**（把"只能上屏"钉成断言而非注释）；③ 相邻 seq 永不重复、seq 3 回到起点；④ 庆祝页三只怪兽三行不同 + 改名 Mia 后照常轮换，且包住 `Pron.say/seq`、`Speech.say/seq` 后实测发声入口只收到 `Great job, Bobby!`；⑤ **源码级红线**：`index.html` 里 7 个 `praise(...)` 出口中 4 个 `.sayText` 必须不带逗号、3 个 `.text` 必须带序号；⑥ 复习页三档不同且同档重复渲染不抖字；⑦ 护盾句随关内序号换行（第 1 只仍 `Bobby did it!`）。
+- **真浏览器取证（618×738 与 320×568）**：三只怪兽的庆祝副行依次 `Bobby did it!` / `Super, Bobby!` / `Wow, Bobby!`，两档视口都完整居中在横幅下方、无裁切；复习结束页三档依次 `Bobby, great review!` / `Bobby remembered!` / `Well done, Bobby!`，均在白色面板内。挂钩后跑三次 cheer + 一次 reviewDone，送进出声通道的文本只有 `Great job, Bobby!` ×3，**没有任何变体句进音频**；console 0 error / 0 warn。取证后已 `location.reload()` 清掉注入的探针，页面回到 title 态。
+- **沙箱边界**：变体措辞"3 岁孩子听得懂、夸得对"、以及白色副行压在云上时的可读感——只能真机验收（§8）。另外 `Audio` 在未解锁（无用户手势）时不发请求，所以"变体绝无 mp3 → 会混声"这条在自动化里表现为 `srcs: []`，真正的防线是发声入口的文本断言。
+- **既有缺陷记录（本条不修）**：庆祝副行与云朵装饰有轻微重叠（P0/P1 期就有）；`beginGameOver()` 仍是死代码。
+
 ## 3. 明确不做(与否决理由)
 
 | 否决项 | 理由 |

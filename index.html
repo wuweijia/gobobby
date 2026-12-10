@@ -1228,16 +1228,25 @@ function playerName(){
 // 带名音频白名单：只有这四条预生成过 mp3（tools/gen-audio.py 的 PHRASES）。
 // 名字不是 Bobby 时语音回无名版——绝不拼名字进音频文本、绝不降级到浏览器 TTS。
 // tpl 是屏幕文字（可以随界面改措辞），named/plain 是音频文本（必须与 mp3 逐字一致）。
+// vars（§P2-2）只作用在屏幕文字上：一局夸三次，同一句第三次就成了背景噪音。
+// 发声文本永远只有 named/plain 那两条已预生成的 mp3——变体绝不允许进 Pron.say，否则拼出的
+// slug 无音频会降级成浏览器 TTS，与预生成音色混声。所以只有"真的会上屏"的键才配 vars。
 const NAMED_LINES = {
   'great-job':    { named:'Great job, Bobby!',    plain:'Great job!',    tpl:'Great job, {n}!' },
   'level-clear':  { named:'Level clear, Bobby!',  plain:'Level clear!',  tpl:'Level clear, {n}!' },
-  'you-did-it':   { named:'You did it, Bobby!',   plain:'You did it!',   tpl:'{n} did it!' },
-  'great-review': { named:'Great review, Bobby!', plain:'Great review!', tpl:'{n}, great review!' },
+  'you-did-it':   { named:'You did it, Bobby!',   plain:'You did it!',   tpl:'{n} did it!',
+                    vars:['{n} did it!', 'Super, {n}!', 'Wow, {n}!'] },
+  'great-review': { named:'Great review, Bobby!', plain:'Great review!', tpl:'{n}, great review!',
+                    vars:['{n}, great review!', '{n} remembered!', 'Well done, {n}!'] },
 };
-function praise(key){
+// seq = 轮换序号（庆祝/护盾用关内序号、复习用跨局累计贴纸数）；缺省即 0 = 原句。
+function praise(key, seq){
   const e = NAMED_LINES[key];
   const name = playerName();
-  return { text: e.tpl.split('{n}').join(name),
+  const vars = e.vars || [e.tpl];
+  const n = vars.length;
+  const tpl = vars[(((seq | 0) % n) + n) % n];
+  return { text: tpl.split('{n}').join(name),
            sayText: name === 'Bobby' ? e.named : e.plain };
 }
 function wordSentence(w){
@@ -3738,7 +3747,7 @@ function monsterCounterHit(){
   // 素材全部复用（既有 unlock 音效 + praise('you-did-it') 的既有屏幕文字），零新音频、零新美术。
   if (shieldSaves(G.hp, G.shieldLeft)){
     G.shieldLeft = 0;
-    G.shieldFx = { t: 0, line: praise('you-did-it').text };
+    G.shieldFx = { t: 0, line: praise('you-did-it', G.roundNo - 1).text };
     G.atkFlash = 1;
     G.shakeMag = Math.max(G.shakeMag, 12 * S);   // 挡下是闷响，比挨打(26)轻一半：不给孩子"又挨了一下"的错觉
     G.punchZoom = 0.014;
@@ -6573,13 +6582,14 @@ function drawCheer(){
   ctx.restore();
 
   // 带名庆祝副行（Task 3）：文案走 praise 唯一出口，不在绘制点手拼名字；
+  // 序号取关内序号（§P2-2）：三只怪兽三句不同的夸法，第 1 只仍是原句。
   // 画在横幅 translate 块之外、用绝对坐标（harness 不建模 transform）。
   // 撞 12px 地板仍超宽 → 整行不画（spec §4.3「超宽不显示副行」），后面的复习提示照走。
   ctx.save();
   ctx.globalAlpha = out;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const cheerName = praise('you-did-it').text;
+  const cheerName = praise('you-did-it', G.roundNo - 1).text;
   const cheerSize = fitTextSize(cheerName, W*0.80, Math.min(20*s, W*0.045), 800);
   if (cheerSize){
     ctx.font = `800 ${cheerSize}px ${FONT}`;
@@ -7083,8 +7093,9 @@ function drawReviewDone(){
   ctx.fillText('GREAT REVIEW!', W/2, py + panelH * 0.22);
 
   // 带名复习副行（Task 3）：夹在标题与答对数之间，坐标已是绝对的（本函数无 translate）。
+  // 序号取跨局累计贴纸数（§P2-2）：本会话答对几题不参与，否则连着几天都是"3 题"就永远是同一句。
   // 文案每帧只求值一次；撞到 12px 地板仍超宽则整行不画（spec §4.3「超宽不显示副行」）。
-  const reviewLine = praise('great-review').text;
+  const reviewLine = praise('great-review', Store.meta.reviewStickers || 0).text;
   const reviewSize = fitTextSize(reviewLine, panelW*0.9, Math.min(20*s, panelW*0.05), 800);
   if (reviewSize){
     ctx.font = `800 ${reviewSize}px ${FONT}`;
