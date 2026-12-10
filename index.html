@@ -3417,6 +3417,7 @@ function startCheer(starsGot){
   c.endT = 0.9 + words.length * 0.9 + 0.6;
   G.cheer = c;
   G.cheerRects = [];
+  G.cheerStamps = [];
   G.ultra.pose = 'victory';
   G.ultra.poseT = 0;
   // 连读的第一个词在表扬语播完那一刻就要开口，file:// 下不预热会先空一拍
@@ -6074,6 +6075,55 @@ function cheerFade(c){
   return clamp((CHEER_END_BEAT - c.doneT) / 0.32, 0, 1);
 }
 
+// §P1-2 词的「掌握印」（spec 2026-12-10）：把 SRS 档位变成孩子看得见的收集物。
+// 判据读整条 Store 条目而不是裸 stage —— 首遇词答完题就是 seen:1/stage:1（Store.record 里
+// stage0→1 那一跳），只看 stage 会把「今天刚认识」漏成「不盖章」。
+function masteryStamp(e){
+  if (!e || e.seen <= 1 || e.stage === 0) return 'new';
+  if (e.stage >= 4) return 'gold';
+  if (e.stage >= 2) return 'silver';
+  return null;   // stage 1 的复遇词：认识但还没熟，宁可不盖也不给一个读作"奖励"的空位
+}
+// 印骑在卡片顶边正中：左/右上角分别被圆角和 mini 的 ✓ 占着，塞进卡片内侧左上角则实测每一档视口
+// 都会撞上词图的最坏外接盒。骑边只吃上方空白，最紧的一档（320×568）印底离词图顶仍留 4.8 CSS px。
+function stampBox(cw, chh){
+  const d = Math.min(cw * 0.22, chh * 0.18);
+  return { x: -d/2, y: -chh/2 - d/2, w: d, h: d };
+}
+// 词图与词语文本在卡片局部坐标下的最坏外接盒（算式与 drawReviewCard 同源）。沙箱的 rectLog
+// 只登记 fillRect、不建模 transform，"印不遮内容"这类断言只能对着这两只盒子钉。
+function cardArtBox(cw, chh){
+  const size = Math.min(cw * 0.36, chh * 0.44);
+  return { x: -cw * 0.36, y: -chh * 0.17 - size/2, w: cw * 0.72, h: size };
+}
+function cardTextBox(cw, chh){
+  const fs = Math.min(cw * 0.16, chh * 0.22, 24 * S);
+  return { x: -cw/2, y: chh * 0.28 - fs/2, w: cw, h: fs };
+}
+// 三枚印共用一套语法：白底圆牌（压在卡片描边上不会糊）+ 档位色心 + 白色符号。
+// 金银同形只换色、芽印换形状——形状差异只承担「这是新词」一件事，不给 3–6 岁增加新的图形课。
+function drawStamp(b, tier){
+  const r = b.w / 2, cx = b.x + r, cy = b.y + r;
+  const ink = tier === 'gold' ? '#ffb020' : tier === 'silver' ? '#93aecb' : '#3fbf6a';
+  ctx.save();
+  circle(cx, cy, r, '#ffffff');
+  ctx.lineWidth = 1.6 * S; ctx.strokeStyle = 'rgba(30,60,95,0.25)';
+  ctx.beginPath(); ctx.arc(cx, cy, Math.max(0.5, r - 0.8 * S), 0, TAU); ctx.stroke();
+  circle(cx, cy, r * 0.76, ink);
+  ctx.fillStyle = '#ffffff';
+  if (tier === 'new'){
+    // 嫩芽：一根茎 + 左右两片叶，读作"刚冒出来"，和星星是两种东西
+    ctx.lineWidth = Math.max(1, r * 0.12); ctx.strokeStyle = '#ffffff'; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx, cy + r * 0.44); ctx.lineTo(cx, cy - r * 0.06); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(cx - r * 0.26, cy - r * 0.14, r * 0.28, r * 0.16, -0.55, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(cx + r * 0.26, cy - r * 0.34, r * 0.28, r * 0.16, 0.55, 0, TAU); ctx.fill();
+  } else {
+    starPath(cx, cy, r * 0.5, r * 0.22, 5);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawCheer(){
   const c = G.cheer;
   if (!c) return;
@@ -6143,6 +6193,7 @@ function drawCheer(){
   const words = c.words || [];
   const cols = words.length;
   G.cheerRects = [];
+  G.cheerStamps = [];
   if (cols <= 0){ ctx.textAlign='left'; ctx.textBaseline='alphabetic'; return; }
   const gap = Math.min(16*s, W*0.022);
   const cw = Math.min(168*s, (W*0.86 - gap*(cols-1)) / cols);
@@ -6161,6 +6212,14 @@ function drawCheer(){
     const sc = easeOutBack(appear) * ((flag === 'glow' || flag === 'ok') ? 1.08 : 1);
     ctx.scale(sc, sc);
     drawReviewCard(w, cw, chh, flag === 'glow', s, flag);
+    // 掌握印只属于庆祝页（击败怪兽才推进 SRS）：clear/remedy 的 mini 卡复用同一个 drawReviewCard
+    // 却不进这里——没打过的词不该被盖上"熟了"。
+    const tier = masteryStamp(Store.data[w.w]);
+    if (tier){
+      const b = stampBox(cw, chh);
+      drawStamp(b, tier);
+      G.cheerStamps.push({ x: cx + b.x, y: cy + b.y, w: b.w, h: b.h, tier, word: w.w });
+    }
     ctx.restore();
     G.cheerRects.push({ x: cx - cw/2, y: cy - chh/2, w: cw, h: chh, word: w });
   });
@@ -7123,7 +7182,7 @@ function update(dt, realDt){
       // 收页：三个词读完 + 停满 endT（星幅停留）+ 尾部停留才前进。G.cheer 已换则忽略，保证幂等。
       const end = () => {
         if (G.cheer !== c || c.t < c.endT) return;
-        G.cheer = null; G.cheerRects = []; startAdvance();
+        G.cheer = null; G.cheerRects = []; G.cheerStamps = []; startAdvance();
       };
       const n = c.words.length;
       const idle = !Pron.isBusy();
@@ -7408,7 +7467,7 @@ function onPointer(x, y){
         if (inRect(wr)){ cheerReplay(c, wr.word); return; }
       }
       Pron.stop();               // 空白处点击：跳过复习，进入下一只怪兽
-      G.cheer = null; G.cheerRects = [];
+      G.cheer = null; G.cheerRects = []; G.cheerStamps = [];
       startAdvance();
     }
     return;
