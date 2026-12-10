@@ -3086,10 +3086,16 @@ function ask(){
   const levelPool = level.groups.flatMap(g => BANK[g] || []).filter(wordUsable);
   const q = roundQuestion(G.round, levelPool);
   prefetchUpcoming(G.round);   // Task 13：题面已建、游标已定 → 预热下一/下下一词，点下一题不空等
-  G.question = { word: q.word, opts: q.opts };
+  // 首遇词判定必须先于建卡：§P0-1 修订后这一格根本不出选择题。
+  const meet = firstMeet(q.word);
+  G.question = { word: q.word, opts: q.opts, tutorial: meet };
   // 换题即清（Task 3）：上一题的例句绝不残留到下一题
   G.sentenceText = null;
-  G.options = q.opts.map((o, i) => ({
+  // 初见拍只教不考（2026-12-11 用户试玩修订）：闪卡刚把目标图放大，紧接着同一题又让孩子
+  // 在三张里把它找出来，等于不可能答错的过场题（"每次看到图片 又让你选 有什么意义"）。
+  // 所以首遇词这一格的三张卡干脆不建 —— 大卡是唯一的出手入口，也免得攻击落点后的 recover
+  // 窗口把没见过的三张卡闪出来。词指针/伤害/连击一律走同一个内核，hp = 词数 的契约不动。
+  G.options = meet ? [] : q.opts.map((o, i) => ({
     data: o,
     correct: o.w === q.word.w,
     rect: L.options[i],
@@ -3100,12 +3106,9 @@ function ask(){
   }));
   G.qWrong = 0;
   G.hintGlow = 0;
-  // 首遇词先走初见仪式：state 停在 meet，update 到点后再放行到 play（非首遇词整条分支跳过）。
-  // cooldown 照常给，避免 meet 收场的同一帧还能点到上一题的残卡。
-  const meet = firstMeet(q.word);
-  G.meet = meet ? { t: 0, word: q.word } : null;
-  // 闪卡刚把目标图放大展示过 → 本题标成"跟读题"，roundResult 据此不吃熟练度账
-  G.question.tutorial = meet;
+  // meet 两段：0.9s 展示拍（不接受任何点击，别把教学拍变成静默失败）→ 待点拍（大卡呼吸，
+  // 点它即出手）。非首遇词整条分支跳过。cooldown 照常给，避免收场同一帧点到上一题的残卡。
+  G.meet = meet ? { t: 0, word: q.word, tap: false, wait: 0 } : null;
   G.state = meet ? 'meet' : 'play';
   G.cooldown = 0.25;
   // 关卡 "Level N" 播报若还没播完，先不读单词，避免音频撞车（intro 动画 0.72s < 播报 ~1.5s）
@@ -3693,6 +3696,26 @@ function finishReviewGroup(){
 function nextRound(){
   G.roundNo++;
   startRound();
+}
+
+// 初见拍出手（§P0-1 的 2026-12-11 修订）：点大图卡 = 亲手打倒刚认识的这个词。
+// 结算刻意复用答对那条内核路径（roundResult correct:true），于是伤害、词指针、连击一律照常，
+// "hp = 词数"的契约不动（整只怪兽都是新词也照样打得完）；唯一的区别是 q.tutorial 让这一格
+// 不吃熟练度账 —— 图才放大给他看过，选它不算回忆。
+function meetStrike(){
+  const mt = G.meet, q = G.question;
+  if (!mt || !mt.tap || !q || !G.monster) return;
+  // 兜底重对齐：同 answer() —— 教师面板「清空统计」会在局中替换 G.stats 对象
+  G.round.stats = G.stats;
+  roundResult(G.round, q, true);
+  G.combo = G.round.combo; G.qWrong = G.round.qWrong; G.wrongTries = G.round.wrong;
+  G.meet = null;
+  G.pendingSpeak = false;
+  G.sentenceText = wordSentence(q.word);
+  // 先占住 recover：impact 落点会按常规把它重写成 0.66s。这里的余量只是不让 ask() 抢在
+  // 出手动画之前把下一题端出来（三张卡在首遇格从未建，闪不出来才是这条路径的意义）。
+  G.state = 'recover'; G.recoverT = 0.9;
+  startAttack({ x: G.monster.x - L.monsterR*0.05, y: G.monster.y - L.monsterR*0.1 });
 }
 
 function answer(opt){
@@ -4824,7 +4847,10 @@ function drawMeet(){
   const cx = W / 2;
   const cy = top + bandH / 2;
   const k = clamp(mt.t / 0.26, 0, 1);
-  const pop = 0.92 + 0.08 * easeOutBack(k);
+  // 待点拍：慢速呼吸（约 0.6Hz 正弦，不是 60Hz 抖动）把大卡变成"能戳的东西"。3 岁没有
+  // "等按钮亮起来"的概念，只有会动的东西才值得点一下。缩放上限 1.035，卡片带留白吃得住。
+  const breathe = mt.tap ? 1 + 0.035 * Math.sin((mt.t - MEET_DUR) * 3.8) : 1;
+  const pop = (0.92 + 0.08 * easeOutBack(k)) * breathe;
   const w = cardW * pop, h = cardH * pop;
   const x = cx - w/2, y = cy - h/2;
   L.meetRect = { x, y, w, h, t: mt.t };
@@ -5000,10 +5026,14 @@ function drawOptions(){
 }
 
 // ===== 新词初见 + 连击槽（spec 2026-12-10 §P0-1 / §P0-2）=====
-// meet：首遇词（Store 无记录或 seen===0）出题后先停 0.9s，只放大图卡 + 读词，三张卡不展开、
-// 不接受作答。0.9s 是「孩子读完一个词」的最短舒适值，再长就变成等待；答题循环本身不受影响
-// （ask 已经把题目建好，meet 只是把 state 卡在 play 之前）。
+// meet：首遇词（Store 无记录或 seen===0）出题后先停 MEET_DUR 秒，图卡放大居中 + 读词。
+// 0.9s 是「孩子读完一个词」的最短舒适值，再长就变成等待。
+// 2026-12-11 试玩修订：0.9s 之后不再放行到三选一，而是停在 meet 的待点拍 —— 大卡呼吸，
+// 孩子点它就让奥特曼出手（伤害/词指针/连击照常，熟练度不吃账）。首考留到该词下次到期，
+// 那一次 seen>0 已不成立 firstMeet，没有闪卡，才是真成绩。
 const MEET_DUR = 0.9;
+// 待点拍的看门狗：没有超时压力（孩子慢点没关系），但也不能成为死局——走开了这一格要自己走过去。
+const MEET_TAP_WAIT = 5;
 function firstMeet(word){
   const e = word && Store.data[word.w];
   return !e || !e.seen;
@@ -7559,7 +7589,10 @@ function update(dt, realDt){
         G.pendingSpeak = false;
         if (G.question) speakWord(G.question.word, true);
       }
-      if (mt.t >= MEET_DUR){ G.meet = null; G.state = 'play'; G.cooldown = 0.25; }
+      if (mt.t >= MEET_DUR){
+        if (!mt.tap){ mt.tap = true; mt.wait = 0; }         // 展示拍结束 → 待点拍（大卡呼吸）
+        else { mt.wait += realDt; if (mt.wait >= MEET_TAP_WAIT) meetStrike(); }
+      }
       break;
     }
     case 'intro': {
@@ -7939,6 +7972,13 @@ function onPointer(x, y){
         if (inRect(wr)){ miniTap(G.clear, wr.word); return; }
       }
     }
+    return;
+  }
+
+  // 初见拍：待点大卡是这一格唯一的出手入口。展示拍（0.9s 内）不响应任何东西 ——
+  // 孩子以为能点却什么都没发生，是这类教学拍子唯一致命的失败模式。
+  if (G.state === 'meet'){
+    if (G.meet && G.meet.tap && inRect(L.meetRect)) meetStrike();
     return;
   }
 

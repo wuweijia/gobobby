@@ -13,6 +13,9 @@ const DT = 1/60;
 function playWholeLevel(h){
   const X = h.X;
   X.Store.data = {}; X.Store.settings = {}; X.G.hp = X.G.maxHp;
+  // 初见拍（§P0-1 修订）会吃掉首遇词的格位而不出选择题，本文件钉的是"答对 → 1 血 → 指针 +1"
+  // 那条链，必须让整关都是可考词；纯新词局的血量契约由 meet.test.js「全新一只怪兽」那条兜住。
+  h.seedSeen();
   X.startSelectedLevel(0);
   const answers = [];
   const cheers = [];

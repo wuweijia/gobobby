@@ -96,7 +96,7 @@ module.exports = {
       assert.strictEqual(hp2 - X.G.monster.hp, 1, '内核缺席也不能变成 0 血');
     }],
     ['真局推进（update 驱动）：三连击逐击掉 1 血，第 3 词才带走 hp=3', () => {
-      const { X } = harness.load(); X.Store.data = {};
+      const { X } = harness.load(); X.Store.data = {}; harness.seedSeen(X);
       X.startGame();
       const drain = [];
       let hp = X.G.monster.hp;
@@ -139,7 +139,7 @@ module.exports = {
         'maxCombo 必须跟着种子，否则第 2 只怪兽的结算永远够不到 5 连击');
     }],
     ['连击跨怪兽携带：第 2 只从第 1 只的 3 连击起步并能在本只拿到额外星', () => {
-      const { X } = harness.load(); X.Store.data = {};
+      const { X } = harness.load(); X.Store.data = {}; harness.seedSeen(X);
       X.startGame();
       X.ask();
       assert.strictEqual(X.G.round.mode, 'battle');
@@ -181,7 +181,7 @@ module.exports = {
       }
     }],
     ['答错清零会带走携带（combo 是奖励，答错只清连击不欠债）', () => {
-      const { X } = harness.load(); X.Store.data = {};
+      const { X } = harness.load(); X.Store.data = {}; harness.seedSeen(X);
       X.startGame(); X.ask();
       for (let i = 0; i < 2; i++){                       // 连对 2 题
         X.G.state = 'play';                             // §P0-1：首遇词出题停在 meet，这里只验连击账

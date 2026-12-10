@@ -40,6 +40,7 @@ function battle(roundNo){
   h.sandbox.window.innerWidth = 360; h.sandbox.window.innerHeight = 691;
   h.X.resize();
   h.X.Store.data = {}; h.X.Store.settings = {}; h.X.G.soundOn = false;
+  h.seedSeen();          // 初见拍不出选择题（§P0-1 修订）：本文件要的是真题流
   h.X.startSelectedLevel(0);
   mk(h.X, roundNo);
   return h;

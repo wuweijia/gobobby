@@ -38,6 +38,18 @@ function extractScript(html){
 const EXPORTS = '{G,Store,BANK,LEVELS,ALL_WORDS,PALETTES,LEVEL_MONSTERS,REVIEW_STEPS,' +
   'wordUsable,picKey,artLen,wordArtWidth,drawWordArt,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,cheerFade,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel,NAMED_LINES,streakSlots,MEET_DUR,monsterMoves,MONSTER_MOVES,startAdvance,bossEnraged,fxSlots,masteryStamp,stampBox,cardArtBox,cardTextBox,stickerSheet,reviewStickerDot,STICKERS_PER_SHEET,STICKER_BGS,shieldSaves,runMaxHp,BASE_MAX_HP,GENTLE_MAX_HP,SHIELD_DUR,shieldLayout,viewScale,hudHeartsLayout,resumeFromRemedy,teacherListFit,ZONES,zoneMix,ADVANCE_DUR}';
 
+// 2026-12-11 §P0-1 修订：首遇词（seen===0）这一格永远不出三选一——它走初见拍（图卡放大 + 读词），
+// 孩子点大卡（或 5s 看门狗）才结算。所以"我要一道真题"的夹具必须先把词标成已认识，否则整只怪兽
+// 全是教学拍、永远等不到 play。
+// stage 留 0：roundQuestion 的 far 判据（新词配跨组远邻）与原口径逐字相同，夹具难度不受影响。
+// due 写死到 2096 而非沙箱时钟 +N：绝不落进 Store.dueWords，复习按钮计数类断言不受污染。
+function seedSeen(X, words){
+  for (const w of (words || X.ALL_WORDS)){
+    if (!X.Store.data[w.w]) X.Store.data[w.w] = { seen:1, ok:0, streak:0, stage:0, due: 4e12 };
+  }
+  return X;
+}
+
 function load(opts){
   opts = opts || {};
   const html = fs.readFileSync(HTML, 'utf8');
@@ -192,9 +204,16 @@ function load(opts){
     now = target;
     await new Promise(r => setImmediate(r));
   }
+  // 2026-12-10 §P0-1 / 2026-12-11 修订：首遇词（seen=0）出题后停在 meet，且**这一格永远不出
+  // 三选一**（G.options 为空，大卡是唯一出手入口，点它或 5s 看门狗才结算）。所以只关心
+  // "作答态之后"的夹具必须先把词标成已认识，否则整只怪兽都是教学拍、永远拿不到题目。
+  // stage 留 0：干扰难度与真正的初学词同档（roundQuestion 的 far 判据不变），夹具语义不受影响。
+  // due 写死到 2096（与沙箱假时钟无关）：绝不落进 Store.dueWords，复习按钮计数类断言不受污染。
   // 2026-12-10 §P0-1：首遇词出题后状态会先停在 meet（0.9s 初见拍子）才进 play。
   // 只关心"作答态之后"的夹具用它一步跨过，免得每个文件各写一遍循环；
   // 要验 meet 自身的用例（meet.test.js）绝不能用它——那等于把被测对象跳过去。
+  // 2026-12-11 修订后首遇词永远不进 play：本函数**刻意不去点大卡**（点了就是替夹具改世界），
+  // 而是原样返回 'meet'，让调用方的"应进入作答态"断言响亮地失败——那种夹具的修法是先 seedSeen。
   function toPlay(dt){
     dt = dt || 1/60;
     let guard = 0;
@@ -203,11 +222,12 @@ function load(opts){
   }
   return {
     X: sandbox.__X, sandbox, storeData, textLog, textState, alphaLog, styleLog, rectLog,
-    flushClock, advance, toPlay, setNow:(ms)=>{now=ms;}, getNow:()=>now,
+    flushClock, advance, toPlay, seedSeen:(w)=>seedSeen(sandbox.__X, w),
+    setNow:(ms)=>{now=ms;}, getNow:()=>now,
     audioLog, speechLog,
     setAudioMode:(m)=>{audioMode=m;}, setAudioMs:(ms)=>{audioMs=ms;},
     setProtocol:(p)=>{sandbox.location.protocol=p;},
     reload:()=>load(opts),
   };
 }
-module.exports = { load };
+module.exports = { load, seedSeen };

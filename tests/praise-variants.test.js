@@ -187,6 +187,7 @@ module.exports = {
     ['护盾上屏句复用同一个带名出口，随关内序号换行', () => {
       const h = harness.load(); const X = h.X;
       X.Store.data = {}; X.Store.settings = {};
+      harness.seedSeen(X);   // 初见拍不出三选一（§P0-1 修订）：盾要钉的是答错反击那一拍
       X.startSelectedLevel(0);
       const toPlay = () => { let g = 0;
         while (X.G.state !== 'play' && g++ < 600) X.update(1/60, 1/60);

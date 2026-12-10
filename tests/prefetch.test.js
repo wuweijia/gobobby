@@ -180,6 +180,7 @@ module.exports = {
     ['P9 战斗出题预热接下来两词', () => {
       const h = harness.load(); const X = h.X; X.Store.data = {};
       reset(h);
+      h.seedSeen();     // 初见拍那一格没有题面，预取只能从真题里验
       X.startSelectedLevel(0);
       for (let i = 0; i < 60 && (X.G.state === 'intro' || X.G.state === 'meet'); i++) X.update(0.05, 0.05);
       assert.strictEqual(X.G.state, 'play', 'intro+初见拍子跑完应进入 ask() 的作答态');

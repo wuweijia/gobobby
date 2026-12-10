@@ -187,6 +187,7 @@ module.exports = {
     ['战斗答对不落复习贴纸：sink 只挂在 reviewAnswer 上，配色/图鉴阶梯不受影响', () => {
       const { X } = harness.load();
       X.Store.data = {}; X.Store.settings = {}; X.G.hp = X.G.maxHp;
+      harness.seedSeen(X);
       X.startSelectedLevel(0);
       let asked = 0, guard = 0;
       // killflow 同款真机式驱动：只在 play 态答正确卡，其余交给 update 走演出

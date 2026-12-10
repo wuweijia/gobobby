@@ -94,6 +94,7 @@ module.exports = {
         }
       };
       X.Store.data = {}; X.Store.settings = {}; X.G.hp = X.G.maxHp;
+      h.seedSeen();   // 初见拍不出三选一（§P0-1 修订）：本用例钉的是答错后的语音编排
       X.startSelectedLevel(0);
       await step(80, () => X.G.state === 'play');
       assert.strictEqual(X.G.state, 'play', 'fixture: 走位+初见拍子结束应进入作答态');

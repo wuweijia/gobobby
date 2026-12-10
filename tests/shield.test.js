@@ -12,6 +12,7 @@ const SETTINGS_KEY = 'ultraWordBattle.settings.v1';
 // 开局并跑到第一个可作答的 play 态（intro/关卡播报的等待用 1/60 逐步推，与 killflow 同款驱动）
 function toBattlePlay(X){
   X.Store.data = {};
+  harness.seedSeen(X);   // 初见拍永远不出三选一（§P0-1 修订）：护盾要钉的是答错反击那一拍
   X.startSelectedLevel(0);
   let guard = 0;
   while (X.G.state !== 'play' && guard++ < 600) X.update(1/60, 1/60);
