@@ -1345,7 +1345,11 @@ function roundResult(round, q, correct, now){
   round.stats[word.w].total++;
   if (correct) round.stats[word.w].ok++;
   const battle = round.mode === 'battle';
-  const advance = battle;                 // 只有战斗推进熟练度 stage（复习/mini 见 Task 8）
+  // 只有战斗推进熟练度 stage（复习/mini 见 Task 8）。§初见拍不吃账：首遇词的图刚被闪卡
+  // 放大展示过，这一题是"跟读"不是"回忆"，记成掌握证据会同时污染 SRS 与掌握印。stage 留在 0
+  // → 10 分钟后重抽时 firstMeet 已不成立（seen>0），那一次没有闪卡，才是真首考。
+  // 只改记账：伤害、词指针、连击一律照旧，孩子侧完全无感。
+  const advance = battle && !q.tutorial;
   Store.record(word.w, correct, { now, advance });
 
   let hint = null, damage = 0, next = { advance:false, done:false };
@@ -3100,6 +3104,8 @@ function ask(){
   // cooldown 照常给，避免 meet 收场的同一帧还能点到上一题的残卡。
   const meet = firstMeet(q.word);
   G.meet = meet ? { t: 0, word: q.word } : null;
+  // 闪卡刚把目标图放大展示过 → 本题标成"跟读题"，roundResult 据此不吃熟练度账
+  G.question.tutorial = meet;
   G.state = meet ? 'meet' : 'play';
   G.cooldown = 0.25;
   // 关卡 "Level N" 播报若还没播完，先不读单词，避免音频撞车（intro 动画 0.72s < 播报 ~1.5s）
