@@ -2427,6 +2427,9 @@ const G = {
   // 5 连击结算的全屏金色特效（spec 4.6）触发次数：awardMonsterStars 里 comboBonus===1 才 +1。
   // 与 starLayout 同姿势，是测试观测钩子；特效本体复用彩纸/白闪/震屏既有原语，零新美术。
   comboFx: 0,
+  // Boss 半血暴走（spec 2026-12-10 §P1-1）：每帧由 bossEnraged(G.monster) 重算的派生态，
+  // 只喂给氛围层（上升更快、裂纹/余烬更密）与受击表现（形变加重、俯身），不参与任何数值判定。
+  enraged: false,
   // 新词初见仪式（spec 2026-12-10 §P0-1）：首遇词出题后先停 MEET_DUR 秒，图卡放大居中读词，
   // 期间三张卡不展开、不接受作答。null = 不在初见拍子里（ask 每题重写，非首遇词直接 null）。
   meet: null,
@@ -2588,8 +2591,9 @@ function computeLayout(){
     for (let i=0;i<5;i++) G.clouds.push({ x: rand(0,W), y: rand(topH + 54*S, topH + bh*0.42), s: rand(0.6,1.3), v: rand(6,16) });
   }
   // 氛围层余烬/灰烬：铺满战场高度即可，tension=0 时不画，所以明亮场景里它们是隐形的
+  // 池子按 §P1-1 的暴走上限生成（21），平时只画前 14 个——多出来的粒子不更新不绘制，零成本。
   if (!G.embers.length){
-    for (let i=0;i<14;i++) G.embers.push({ x: rand(0, W), y: rand(topH, topH + bh), s: rand(0.5,1.4), v: rand(10,26), p: rand(0, TAU), warm: (i % 3) === 0 });
+    for (let i=0;i<fxSlots(EMBERS_BASE, true);i++) G.embers.push({ x: rand(0, W), y: rand(topH, topH + bh), s: rand(0.5,1.4), v: rand(10,26), p: rand(0, TAU), warm: (i % 3) === 0 });
   }
 }
 
@@ -2872,12 +2876,17 @@ function startRound(){
     // RULING T11-3：hp 与词数必须耦合。ask()/roundQuestion 没有「runner 耗尽」守卫，
     // 池子挤不出第 4 词（小池关卡/包含关系去重）时若仍写死 4，就是杀不死的软锁 Boss。
     words, idx: 0, hp: Math.min(take, words.length), boss,
+    // §P1-1 暴走阈值的分母：开局血量。hp 会随词池收缩（RULING T11-3），所以判据必须记实际初值，
+    // 不能写死 4，也不能拿 words.length 反推。
+    hpMax: Math.min(take, words.length),
     pal, palIdx, phase: rand(0,TAU),
     type: monsterTypeForRound(G.levelIdx, G.roundNo),
     x: W + 240, y: L.monsterHome.y,
     enterT: 0, squash: 0, knock: 0, flash: 0, white: 0, inflate: 1,
     // 受击招式（spec 2026-12-10 §P0-3）：impact 按 monsterMoves(type).hit 写入，update 到点归 null
     move: null,
+    // 暴走俯身的坡度（spec 2026-12-10 §P1-1）：update 里 0→1 平滑，随这只怪兽一起生灭
+    enrageK: 0,
     tilt: 0, dodgeT: 0, blink: 0, blinkT: rand(1.5,4), scale: boss ? 1.25 : 1, hidden: false
   };
   if (G.levelPals.length < MONSTERS_PER_LEVEL) G.levelPals.push({ type: G.monster.type, palIdx });
@@ -3068,6 +3077,9 @@ function impact(){
 
   m.squash = kind === 'kick' ? 1.45 : 1.25;
   m.knock = kind === 'kick' ? 1.9 : 1.35;
+  // 暴走受击加重一档（§P1-1）：形变和击退都放大，压暗上限与伤害数值一个字不动——
+  // "更紧张"来自被打得更狠的观感，不是画面更黑或答错代价更高。
+  if (bossEnraged(m)){ m.squash *= 1.18; m.knock *= 1.18; }
   m.flash = 1;
   // 招式表（§P0-3）：受击反应跟着造型走。纯表现——放在伤害计算之前但只读 m.type，
   // 不碰 hp，"答对一次 = 一点血 = 一个词"的契约由下面的 dmg 单独负责。
@@ -3842,6 +3854,17 @@ function drawProps(ZC){
 // 是画面里最亮的东西）、不做整屏实心覆盖与单帧跳变（3–6 岁，忽明忽暗是硬禁忌）。
 const TENSION_UP = 0.35;      // 压暗到位的时间（秒）
 const TENSION_DOWN = 0.7;     // 回落时间（秒）——比压暗慢，避免"啪"一下黑白切换
+const TENSION_UP_ENRAGED = 0.25;   // §P1-1 暴走只改上升：更快要进紧张，但峰值与回落一个字不改
+const EMBERS_BASE = 14, CRACKS_BASE = 5;
+const FX_DENSITY_UP = 1.5;         // 暴走时裂纹/余烬的密度倍数（只加密度，不加黑度）
+function fxSlots(base, enraged){
+  return Math.round(base * (enraged ? FX_DENSITY_UP : 1));
+}
+// 暴走判据：只有 Boss，且 hp 掉到开局血量的一半及以下（第 2 词答完那一击）。
+// 读 m.hpMax 而不是 m.words.length：RULING T11-3 下 hp 会随词池收缩，阈值必须跟着实际血量走。
+function bossEnraged(m){
+  return !!(m && m.boss && m.hpMax > 0 && m.hp <= m.hpMax / 2);
+}
 const TENSION_WASH_A = 0.55;  // multiply 压暗层的 alpha 上限
 const TENSION_VIG_A = 0.38;   // 暗角边缘的 alpha 上限（中心全透明）
 function tensionTarget(state){
@@ -3857,7 +3880,9 @@ function drawCracks(k){
   const gy = L.groundY + 8*S;
   ctx.save();
   ctx.lineCap = 'round';
-  for (let i = 0; i < 5; i++){
+  // 条数跟着暴走密度走（§P1-1）：只加裂纹条数，颜色与 alpha 一字不改——"更紧张"不能偷渡成"更黑"。
+  const n = fxSlots(CRACKS_BASE, G.enraged);
+  for (let i = 0; i < n; i++){
     const hv = ((i * 2654435761) >>> 0) % 997;
     const dir = (hv % 2) ? 1 : -1;
     const len = (54 + (hv % 40)) * S;
@@ -3895,7 +3920,11 @@ function dropOf(seg, hv){
 
 function drawEmbers(k){
   ctx.save();
-  for (const e of G.embers){
+  // 池子里永远有暴走上限那么多粒子（relayout 生成），这里只画前 fxSlots 个：
+  // 非暴走时逐字保持现网行为，暴走时密度 ×1.5。
+  const n = fxSlots(EMBERS_BASE, G.enraged);
+  for (let i = 0; i < n; i++){
+    const e = G.embers[i]; if (!e) break;
     const r = (1.5 + 2.1 * e.s) * S;
     ctx.globalAlpha = (e.warm ? 0.42 : 0.24) * k;
     ctx.fillStyle = e.warm ? '#ffb066' : '#cfc6ff';
@@ -4225,12 +4254,21 @@ function drawMonster(){
   // "体型更大"会在没人看得见的 canvas 上静默失效。inflate（受击/死亡挤压）语义保留原样。
   const sc = (m.inflate || 1) * msc;
   const wob = 1 - sq*0.14;
+  // 暴走姿态（§P1-1）：朝玩家方向压前 + 竖直伏低、横向撑宽，读起来是"俯身蓄力"。
+  // 坡度 m.enrageK 由 update 以 0.35s 平滑到 1，绝不是一帧到位的换姿势（幼儿频闪底线）；
+  // 增量挂在怪兽身上，所以下一只普通怪进场自然回正，不会把 Boss 的姿势带过去。
+  const ek = clamp(m.enrageK || 0, 0, 1);
+  const enrageTiltA = -ek * 0.10;
+  const enrageWiden = 1 + ek * 0.06;
+  // 整只绕脚底转，宽脚必然有一侧脚尖插进地面（实页截图实测 25 CSS px）。这里按几何量抬回
+  // 一半：俯身仍读得出，但两侧脚尖离地/入地都压到 6 px 以内，不再像陷进地里。
+  const enragePivotFix = Math.abs(enrageTiltA) * spriteW * 0.25;
 
   ctx.save();
   // 以脚底为锚点向上绘制，受击时向后仰
-  ctx.translate(x, footY + bob + idleLift + hitLift);
-  ctx.rotate((m.tilt || 0) + (m.knock || 0) * 0.10 + idleTilt + hitTilt);
-  ctx.scale(sc * wob * idleScale * hitScale, sc / wob * idleScale * hitScale);
+  ctx.translate(x, footY + bob + idleLift + hitLift - enragePivotFix);
+  ctx.rotate((m.tilt || 0) + (m.knock || 0) * 0.10 + idleTilt + hitTilt + enrageTiltA);
+  ctx.scale(sc * wob * idleScale * hitScale * enrageWiden, sc / wob * idleScale * hitScale / enrageWiden);
   ctx.translate(0, -(m.squash || 0) * 8 * (r/100));
 
   const originX = -spriteW / 2;
@@ -6886,9 +6924,13 @@ function update(dt, realDt){
 
   // 战斗氛围层：线性斜坡而不是指数逼近——线性才能在测试里钉死"0.35s 拉满 / 0.7s 归零"，
   // 也才不会让 tension 永远差一点点到 1（暗角 alpha 会卡在 0.99 那种假状态）。
+  // 暴走是派生态（§P1-1）：每帧从怪兽血量重算，不当第二份事实来源，所以不会有"忘了清"的残留。
+  G.enraged = bossEnraged(G.monster);
   const tt = tensionTarget(G.state);
-  G.tension = tt > G.tension ? Math.min(tt, G.tension + realDt / TENSION_UP)
-                             : Math.max(tt, G.tension - realDt / TENSION_DOWN);
+  const up = G.enraged ? TENSION_UP_ENRAGED : TENSION_UP;   // 只改上升；峰值与回落一字不动
+  G.tension = tt > G.tension ? Math.min(tt, G.tension + realDt / up)
+              : tt < G.tension ? Math.max(tt, G.tension - realDt / TENSION_DOWN)
+              : G.tension;   // 到顶必须钉住：旧写法 tt===tension 时掉进回落支，压暗在 1↔0.976 之间逐帧锯齿
 
   // 连击槽：每帧平滑（不只 play 态），答错后进 recover/counter 的那 0.2s 正是孩子眼睛看着的时候
   updateStreak(realDt);
@@ -6906,9 +6948,12 @@ function update(dt, realDt){
     c.x += c.v * realDt * c.s;
     if (c.x - 90*c.s > W) { c.x = -90*c.s; c.y = rand(L.battleTop + 54*S, L.battleTop + L.bh*0.26); }
   }
-  // 余烬只在氛围层存在时飘：tension=0 时不画，省掉每帧 14 次无谓积分
+  // 余烬只在氛围层存在时飘：tension=0 时不画，省掉每帧十几次无谓积分。
+  // 只积绘制槽位内的（§P1-1）：池子里多出来的暴走粒子在非暴走态既不动也不画，零成本。
   if (G.tension > 0.02){
-    for (const e of G.embers){
+    const n = fxSlots(EMBERS_BASE, G.enraged);
+    for (let i = 0; i < n; i++){
+      const e = G.embers[i]; if (!e) break;
       e.y -= e.v * realDt * e.s;
       e.x += Math.sin(G.t * 0.8 + e.p) * 10 * S * realDt;
       if (e.y < L.battleTop - 20*S){ e.y = L.optTop + rand(0, 24*S); e.x = rand(0, W); }
@@ -6942,6 +6987,13 @@ function update(dt, realDt){
       m.move.t += realDt;
       if (m.move.t >= MOVE_DUR) m.move = null;
     }
+    // 暴走俯身的坡度（§P1-1）：增量挂在这只怪兽身上，下一只进场从 0 起算，
+    // 不会把 Boss 的俯身带到普通怪身上；0.35s 渐进也避开"啪一下换姿势"的单帧跳变。
+    const er = bossEnraged(m) ? 1 : 0;
+    m.enrageK = m.enrageK || 0;
+    m.enrageK = er > m.enrageK ? Math.min(1, m.enrageK + realDt / TENSION_UP)
+                : er < m.enrageK ? Math.max(0, m.enrageK - realDt / TENSION_DOWN)
+                : m.enrageK;     // 同款三分支：满坡时钉住，不让俯身姿势每帧抖 2.4%
   }
 
   for (const o of G.options){

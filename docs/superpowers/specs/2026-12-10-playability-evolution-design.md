@@ -101,6 +101,31 @@ recover 重读该词 → 下一词。一只怪兽 = 3 词(Boss 4 词),一关 = 3
   ③ 暴走态 alpha 上限断言(≤0.55)单独加一条,防止"更紧张"偷渡成"更黑"。
 - 成本:中。
 
+#### M2 落地记录(2026-12-10)
+
+- P0-3 实现:`monsterTypeForRound(levelIdx, roundNo)` 把造型改为按**全局回合序号**轮换(旧写法一关
+  3 只同造型只换配色,换怪=换皮,招式表和剪影预告都失去悬念);`MONSTER_MOVES` 七条
+  `{hit, idle}` 标签 + `monsterMoves()` 兜底;`impact()` 写 `m.move`,`update()` 到 `MOVE_DUR=0.3` 归
+  null,`drawMonster()` 把待机与受击各拆成位移/仰角/形变三路。advance 过场最后 `PREVIEW_DUR=0.6s`
+  亮下一只的暗蓝剪影(复用 `monsterSilhouette(type, dark)`,暖金 halo + 一声 `AudioFX.growl`)。
+  连带修正:`monsterSilhouette` 文件里本已存在(收集册灰剪影),新暗调版合并为同一函数的第二参数,
+  色调进缓存键(`sil:` / `silD:`),避免同名函数后者静默覆盖前者。
+- P1-1 实现:暴走是**派生态**——`G.enraged = bossEnraged(G.monster)` 每帧重算,不作第二事实来源;
+  判据 `m.boss && m.hp <= m.hpMax/2`,分母用新增的 `m.hpMax`(RULING T11-3 下 hp 随词池收缩)。
+  三个旋钮:`TENSION_UP_ENRAGED=0.25`(只改上升,峰值/回落不动)、`fxSlots(base, enraged)` 把裂纹
+  5→8、余烬 14→21(`EMBERS_BASE/CRACKS_BASE/FX_DENSITY_UP=1.5`,粒子池按暴走上限生成、非暴走只
+  画/只积前 14 条)、`impact()` 暴走时 `squash/knock ×1.18` + `drawMonster()` 以 `m.enrageK`
+  (0.35s 平滑,挂在怪兽身上所以下一只自然回正)驱动俯身。压暗上限、底边、逐帧跳变三条锁一字未改。
+- 实页实测发现并修掉的缺陷:两条线性斜坡都写成 `target > v ? 升 : 降`,到顶时 `target === v`
+  掉进回落支,画面亮度以 30Hz 在 1↔0.976 之间锯齿(沙箱旧用例只看末帧,被奇偶帧骗过)。改为
+  三分支后 `tests/enrage.test.js` 新增"到顶钉住"逐帧断言。俯身角从 0.17 收到 0.10 并按几何量
+  抬高脚底锚点:整只绕脚底旋转会让宽脚的一侧脚尖插进地面(实测 25 CSS px)。
+- 测试:`tests/moves.test.js` 6 条 + `tests/enrage.test.js` 7 条,`node tests/run.js` **200 passed / 0 failed**;
+  atmosphere 全套件未改一字仍全绿(§P1-1 钩子②)。真浏览器(file:// 强刷)console 零 error/warn;
+  七种受击/待机的整屏像素 diff 各自非零且方向正确;暴走态实测 `hpMax=4 → 第 2 击 hp=2 → enraged`,
+  余烬池 21、绘制槽 21,满坡后 60 帧内 tension 与 enrageK 偏离帧数均为 0。
+  暴走俯身的观感、剪影预告对 5 岁是否读得出"下一只",仍只能真机验收。
+
 ### P1-2 词的「掌握印」:把 SRS 变成孩子看得见的收集
 
 - 机制:庆祝页三张词卡上,按该词当前 stage 盖印:stage≥2 盖银印、stage≥4 盖金印、首遇盖"NEW"芽印。
