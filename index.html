@@ -2400,6 +2400,13 @@ const G = {
   // 5 连击结算的全屏金色特效（spec 4.6）触发次数：awardMonsterStars 里 comboBonus===1 才 +1。
   // 与 starLayout 同姿势，是测试观测钩子；特效本体复用彩纸/白闪/震屏既有原语，零新美术。
   comboFx: 0,
+  // 新词初见仪式（spec 2026-12-10 §P0-1）：首遇词出题后先停 MEET_DUR 秒，图卡放大居中读词，
+  // 期间三张卡不展开、不接受作答。null = 不在初见拍子里（ask 每题重写，非首遇词直接 null）。
+  meet: null,
+  // 给孩子看的连击槽（§P0-2）：streakLit 是当前档位（0..3，由 streakSlots(G.combo) 得出），
+  // streakFill 是三格各自的填充度（0..1，逐帧平滑）。纯表现，不参与任何伤害/星星判定。
+  streakLit: 0,
+  streakFill: [0, 0, 0],
   gold: false,
   heroIndex: 0,
   levelIdx: 0,
@@ -2743,6 +2750,8 @@ function startGame(){
   G.gold = false;
   G.comboFx = 0;     // 连击结算金色特效计数随新一局归零（观测钩子，同 starLayout 姿势）
   G.combo = 0;       // 新一局连击从 0 起步（跨只携带的种子也在这里归零）
+  G.streakLit = 0; G.streakFill = [0, 0, 0];   // 连击槽是 G.combo 的表现层影子，随新局一起归位
+  G.meet = null;     // 初见拍子不得跨局残留（残留会让下一局第一题卡在 meet 的旧词上）
   G.particles = [];
   G.confetti = [];
   G.banner = null;
@@ -2923,10 +2932,14 @@ function ask(){
     shake: 0,
     press: 0
   }));
-  G.state = 'play';
-  G.cooldown = 0.25;
   G.qWrong = 0;
   G.hintGlow = 0;
+  // 首遇词先走初见仪式：state 停在 meet，update 到点后再放行到 play（非首遇词整条分支跳过）。
+  // cooldown 照常给，避免 meet 收场的同一帧还能点到上一题的残卡。
+  const meet = firstMeet(q.word);
+  G.meet = meet ? { t: 0, word: q.word } : null;
+  G.state = meet ? 'meet' : 'play';
+  G.cooldown = 0.25;
   // 关卡 "Level N" 播报若还没播完，先不读单词，避免音频撞车（intro 动画 0.72s < 播报 ~1.5s）
   if (G.awaitLevelSay && Pron.isBusy()){ G.pendingSpeak = true; }
   else { G.pendingSpeak = false; speakWord(q.word, true); }
@@ -3285,6 +3298,7 @@ function restartGame(){
   G.collPanel = null; G.collClose = null; G.collRects = [];   // T9-M3：同 startGame/exitToSelect
   G.stats = {};
   G.combo = 0;       // 同 startGame：连击与跨只携带种子一起归零
+  G.streakLit = 0; G.streakFill = [0, 0, 0]; G.meet = null;   // 同 startGame：槽与初见拍子一起归位
   G.particles = [];
   G.beam = null;
   G.strike = null;
@@ -3796,7 +3810,9 @@ const TENSION_DOWN = 0.7;     // 回落时间（秒）——比压暗慢，避�
 const TENSION_WASH_A = 0.55;  // multiply 压暗层的 alpha 上限
 const TENSION_VIG_A = 0.38;   // 暗角边缘的 alpha 上限（中心全透明）
 function tensionTarget(state){
-  return (state === 'intro' || state === 'play' || state === 'counter') ? 1 : 0;
+  // meet 归 HOT（2026-12-10 裁定，修订设计文档初稿的 COLD 建议）：每词一次的 0.9s 明亮教学拍子
+  // 若掉张力，就是「亮→暗→亮」的忽明忽暗，3–6 岁硬禁忌；它属于战斗链路的一部分。
+  return (state === 'intro' || state === 'meet' || state === 'play' || state === 'counter') ? 1 : 0;
 }
 
 // 地面裂纹：从怪兽脚下向外放射的折线。形状按序号哈希取，绝不每帧重掷随机——
@@ -4518,6 +4534,73 @@ function drawEmojiRun(icons, cx, cy, fontSize, maxWidth){
   }
 }
 
+// 新词初见仪式（spec 2026-12-10 §P0-1）：把要认识的那个词放大到战场正中，配一圈金色光晕和
+// "NEW" 角标，0.9s 后交给正常的三选一。零新美术——卡片沿用 drawOptions 的白卡+描边语言，
+// 图形直接复用 drawWordArt。几何写到 L.meetRect：vm 沙箱里 ctx 是 Proxy 桩，画出来什么都
+// 看不见，位置只能靠这块矩形实测（与 G.starLayout / G.hudHearts 同姿势）。
+function drawMeet(){
+  const mt = G.meet, q = G.question;
+  if (!mt || !q){ L.meetRect = null; return; }
+  const s = S;
+  const top = L.battleTop + 10*s;
+  // 底边绝不越进卡片带：L.optTop 以上是战场，以下是三张卡，两者同时出现会让孩子以为已经能点
+  const bot = L.optTop - 6*s;
+  const bandH = Math.max(70, bot - top);
+  const cardW = Math.min(W * 0.58, bandH * 0.95);
+  const cardH = Math.min(cardW * 0.8, bandH * 0.86);
+  const cx = W / 2;
+  const cy = top + bandH / 2;
+  const k = clamp(mt.t / 0.26, 0, 1);
+  const pop = 0.92 + 0.08 * easeOutBack(k);
+  const w = cardW * pop, h = cardH * pop;
+  const x = cx - w/2, y = cy - h/2;
+  L.meetRect = { x, y, w, h, t: mt.t };
+
+  ctx.save();
+  // 呼吸光晕：慢速正弦（不用 60Hz 抖动）——初见拍子要安静，不是警报
+  const halo = 0.5 + 0.5 * Math.sin(mt.t * 3.4);
+  ctx.globalAlpha = 0.28 + 0.22 * halo;
+  ctx.fillStyle = '#ffe9a8';
+  rr(x - 10*s, y - 10*s, w + 20*s, h + 20*s, (h + 20*s) * 0.16);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#ffffff';
+  rr(x, y, w, h, h * 0.14);
+  ctx.fill();
+  ctx.strokeStyle = '#ffb62e';
+  ctx.lineWidth = 3*s;
+  ctx.stroke();
+
+  const art = Math.min(w * 0.62, h * 0.5);
+  drawWordArt(q.word, cx, y + h * 0.42, art, w * 0.8);
+
+  const label = (q.word.w || '').toUpperCase();
+  const fs = fitTextSize(label, w * 0.86, Math.min(30*s, h * 0.17), 800);
+  if (fs){
+    ctx.font = `800 ${fs}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#1e3a5f';
+    ctx.fillText(label, cx, y + h * 0.82);
+  }
+  // NEW 角标：这是整局里唯一一次"新"的宣告，之后它只在庆祝页以掌握印的形式回看。
+  // 贴在卡片内侧左上角——外挂在右上角会盖住玩家名牌（2026-12-10 实页截图发现）
+  const tag = 'NEW';
+  ctx.font = `800 ${Math.max(9, 11*s)}px ${FONT}`;
+  const tw = ctx.measureText(tag).width + 14*s;
+  const th = Math.max(14, 18*s);
+  ctx.fillStyle = '#ff4d6d';
+  rr(x + 8*s, y + 8*s, tw, th, th/2);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(tag, x + 8*s + tw/2, y + 8*s + th/2 + 0.5);
+  ctx.restore();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+}
+
 function drawOptions(){
   // 答对例句行（Task 3 / spec §4.4）：只文字、不发声、不折行，无 sent 时 G.sentenceText
   // 就是 null 不显示。画在带区顶部为它预留的那条 22*S 里，绝对坐标、translate 块之外。
@@ -4643,6 +4726,38 @@ function drawOptions(){
   ctx.textBaseline = 'alphabetic';
 }
 
+// ===== 新词初见 + 连击槽（spec 2026-12-10 §P0-1 / §P0-2）=====
+// meet：首遇词（Store 无记录或 seen===0）出题后先停 0.9s，只放大图卡 + 读词，三张卡不展开、
+// 不接受作答。0.9s 是「孩子读完一个词」的最短舒适值，再长就变成等待；答题循环本身不受影响
+// （ask 已经把题目建好，meet 只是把 state 卡在 play 之前）。
+const MEET_DUR = 0.9;
+function firstMeet(word){
+  const e = word && Store.data[word.w];
+  return !e || !e.seen;
+}
+// 三档槽的档位映射严格对齐两个真实收益点：第 2 格 = impact 的金色重击门槛 combo>=2，
+// 第 3 格 = awardMonsterStars 的额外星门槛 maxCombo>=5。绝不能出现「亮了但没奖励」的第三档，
+// 也不能出现「有奖励但格子没亮」——那正是本方案要修掉的暗箱。
+const STREAK_SLOTS = 3;
+function streakSlots(combo){
+  const c = combo | 0;
+  return c >= 5 ? 3 : (c >= 2 ? 2 : (c >= 1 ? 1 : 0));
+}
+// 填充度平滑：升档 0.16s 爬满（每帧 +0.10，看得见充能但不拖答题节奏），掉档 0.2s 逐格衰减。
+// 掉档速率 5/s 意味着单帧跳变 0.083 ≤ 0.20（频闪锁同款判据），既不是"啪一下熄灭"也不拖沓。
+const STREAK_UP_RATE = 1 / 0.16;
+const STREAK_DOWN_RATE = 1 / 0.2;
+function updateStreak(realDt){
+  const target = streakSlots(G.combo);
+  G.streakLit = target;
+  for (let i = 0; i < STREAK_SLOTS; i++){
+    const want = i < target ? 1 : 0;
+    const cur = G.streakFill[i];
+    if (cur < want) G.streakFill[i] = Math.min(want, cur + realDt * STREAK_UP_RATE);
+    else if (cur > want) G.streakFill[i] = Math.max(want, cur - realDt * STREAK_DOWN_RATE);
+  }
+}
+
 // ===== 星条几何（Task 10 / RULING T10-2，上限按 RULING T10-3 为 12）=====
 // 一关最多 12 星，但 HUD 星条的可用宽度只有 barW - 210*s：竖屏小尺寸下连旧的 9 格都已经
 // 挤成负步长（星格反向叠出去、盖住心形血条），12 格更不可能画开。所以把几何抽成纯函数：
@@ -4728,10 +4843,14 @@ function drawHud(){
   G.starLayout = lay;
   G.starReadout = null;
   const hpY = barY + barH/2;
+  const heartRects = [];
   if (!rv){
     for (let i = 0; i < G.maxHp; i++){
       const alive = i < G.hp;
       const hx = hl.hpX0 + i*hl.hpGap;
+      // 心形包围盒发布到 L.hearts（与 G.hudHearts/G.starLayout 同姿势）：连击槽要能证明自己
+      // 没有压在血条上，而 vm 沙箱里的 ctx 是 Proxy 桩、画出来的东西一概不可见。
+      heartRects.push({ x: hx - hl.hpR*1.5, y: hpY - hl.hpR*1.25, w: hl.hpR*3, h: hl.hpR*2.05 });
       ctx.save();
       ctx.translate(hx, hpY);
       const pulse = alive ? 1 : 1;
@@ -4773,6 +4892,40 @@ function drawHud(){
       ctx.fill();
       ctx.restore();
     }
+  }
+
+  L.hearts = heartRects;
+
+  // 连击槽（spec 2026-12-10 §P0-2）：贴在血条正下方的三格能量条。放在胶囊之外而不是之内——
+  // 胶囊里已经排了心形带和 12 格星条，再塞第三组读数孩子谁都读不清；垂直错开也让 L.hearts
+  // 与 L.streak 由构造保证不自交（tests/streak.test.js 钉住这条）。
+  const skW = Math.max(12, 30*s), skH = Math.max(11, 15*s), skGap = Math.max(3, 4*s);
+  const skX0 = hl.hpX0 - hl.hpR*1.5;
+  const skY = barY + barH + Math.max(4, 6*s);
+  L.streak = [];
+  for (let i = 0; i < STREAK_SLOTS; i++){
+    const sx = skX0 + i*(skW + skGap);
+    const lit = G.streakFill[i] || 0;
+    L.streak.push({ x: sx, y: skY, w: skW, h: skH, lit });
+    ctx.save();
+    rr(sx, skY, skW, skH, skH/2);
+    ctx.fillStyle = 'rgba(255,255,255,0.72)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(150,190,225,0.9)';
+    ctx.lineWidth = 1.4*s;
+    ctx.stroke();
+    if (lit > 0.01){
+      // 逐格充能：填充宽度跟 lit 走，第三格用金色（同一 #ffb62e 就是 5 连击结算特效的颜色，
+      // 让孩子把「格子满了」和「刚才那个全屏大特效」认成同一件事）
+      ctx.save();
+      rr(sx, skY, skW, skH, skH/2);
+      ctx.clip();
+      ctx.globalAlpha = 0.35 + 0.65*lit;
+      ctx.fillStyle = i === 2 ? '#ffb62e' : (i === 1 ? '#ffd166' : '#7ed957');
+      ctx.fillRect(sx, skY, skW*lit, skH);
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   if (!rv){
@@ -6641,6 +6794,9 @@ function update(dt, realDt){
   G.tension = tt > G.tension ? Math.min(tt, G.tension + realDt / TENSION_UP)
                              : Math.max(tt, G.tension - realDt / TENSION_DOWN);
 
+  // 连击槽：每帧平滑（不只 play 态），答错后进 recover/counter 的那 0.2s 正是孩子眼睛看着的时候
+  updateStreak(realDt);
+
   if (G.gearHold){
     G.gearHold.t += realDt;
     if (G.gearHold.t >= G.gearHold.need){
@@ -6735,6 +6891,18 @@ function update(dt, realDt){
 
   switch (G.state){
     case 'title': break;
+    case 'meet': {
+      const mt = G.meet;
+      if (!mt){ G.state = 'play'; G.cooldown = 0.25; break; }
+      mt.t += realDt;
+      // 与 play 同一条补读通路：关卡播报没结束时会把读词推到这里，初见拍子不能是个哑拍子
+      if (G.pendingSpeak && !Pron.isBusy()){
+        G.pendingSpeak = false;
+        if (G.question) speakWord(G.question.word, true);
+      }
+      if (mt.t >= MEET_DUR){ G.meet = null; G.state = 'play'; G.cooldown = 0.25; }
+      break;
+    }
     case 'intro': {
       if (!m) break;
       m.enterT += realDt;
@@ -6919,12 +7087,14 @@ function render(){
   // 暗角画在所有 UI 之前：卡片带与 HUD 浮在它上面，单词永远是画面里最亮的一块。
   drawTensionVignette();
 
-  const showBattle = G.state !== 'title' && G.state !== 'select' && G.state !== 'gameover' && G.state !== 'clear' && G.state !== 'cheer' && G.state !== 'advance' && G.state !== 'remedy' && G.state !== 'reviewDone';
-  const showHud = G.state === 'play' || G.state === 'intro' || G.state === 'recover' || G.state === 'defeat' || G.state === 'counter' || G.state === 'cheer' || G.state === 'advance';
+  const showBattle = G.state !== 'title' && G.state !== 'select' && G.state !== 'gameover' && G.state !== 'clear' && G.state !== 'cheer' && G.state !== 'advance' && G.state !== 'remedy' && G.state !== 'reviewDone' && G.state !== 'meet';
+  // meet 要画 HUD：初见拍子若把血条/星条整块撤掉，0.9s 后凭空长回来就是「忽明忽暗」那一类跳动
+  const showHud = G.state === 'play' || G.state === 'meet' || G.state === 'intro' || G.state === 'recover' || G.state === 'defeat' || G.state === 'counter' || G.state === 'cheer' || G.state === 'advance';
 
   if (showBattle) drawOptions();
   if (showBattle) drawBadge();
   if (showHud) drawHud();
+  if (G.state === 'meet') drawMeet();
 
   if (G.state === 'title') drawTitle();
   if (G.state === 'select') drawLevelSelect();

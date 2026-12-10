@@ -22,7 +22,7 @@ function extractScript(html){
 // 本次移除 optionCount：恒 3 选项后它只是 `return 3`，函数已删；EXPORTS 里的裸标识符
 // 在对象字面量求值时会 ReferenceError（整份测试全红），所以必须与实现同批摘掉。
 const EXPORTS = '{G,Store,BANK,LEVELS,ALL_WORDS,PALETTES,LEVEL_MONSTERS,REVIEW_STEPS,' +
-  'wordUsable,picKey,artLen,wordArtWidth,drawWordArt,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,cheerFade,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel,NAMED_LINES}';
+  'wordUsable,picKey,artLen,wordArtWidth,drawWordArt,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,cheerFade,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel,NAMED_LINES,streakSlots,MEET_DUR}';
 
 function load(opts){
   opts = opts || {};
@@ -178,9 +178,18 @@ function load(opts){
     now = target;
     await new Promise(r => setImmediate(r));
   }
+  // 2026-12-10 §P0-1：首遇词出题后状态会先停在 meet（0.9s 初见拍子）才进 play。
+  // 只关心"作答态之后"的夹具用它一步跨过，免得每个文件各写一遍循环；
+  // 要验 meet 自身的用例（meet.test.js）绝不能用它——那等于把被测对象跳过去。
+  function toPlay(dt){
+    dt = dt || 1/60;
+    let guard = 0;
+    while (sandbox.__X.G.state === 'meet' && guard++ < 200) sandbox.__X.update(dt, dt);
+    return sandbox.__X.G.state;
+  }
   return {
     X: sandbox.__X, sandbox, storeData, textLog, textState, alphaLog, styleLog, rectLog,
-    flushClock, advance, setNow:(ms)=>{now=ms;}, getNow:()=>now,
+    flushClock, advance, toPlay, setNow:(ms)=>{now=ms;}, getNow:()=>now,
     audioLog, speechLog,
     setAudioMode:(m)=>{audioMode=m;}, setAudioMs:(ms)=>{audioMs=ms;},
     setProtocol:(p)=>{sandbox.location.protocol=p;},

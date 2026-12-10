@@ -181,8 +181,8 @@ module.exports = {
       const h = harness.load(); const X = h.X; X.Store.data = {};
       reset(h);
       X.startSelectedLevel(0);
-      for (let i = 0; i < 60 && X.G.state === 'intro'; i++) X.update(0.05, 0.05);
-      assert.strictEqual(X.G.state, 'play', 'intro 跑完应进入 ask()');
+      for (let i = 0; i < 60 && (X.G.state === 'intro' || X.G.state === 'meet'); i++) X.update(0.05, 0.05);
+      assert.strictEqual(X.G.state, 'play', 'intro+初见拍子跑完应进入 ask() 的作答态');
       const r = X.G.round;
       assert.strictEqual(r.idx, 0);
       assert.strictEqual(r.words.length, 3, '第 1 只怪兽仍是 3 词（本任务不改玩法）');

@@ -106,6 +106,9 @@ module.exports = {
       const SENT = 'Bobby eats an apple.';
       // 正向半：ask() 建好选项的 play 帧，例句行必须由 drawOptions 画出（居中对齐）
       X.ask();
+      // §P0-1 之后首遇词出题会停在 meet（卡片带整拍不画）。本用例验的是 drawOptions 的
+      // 例句绘制通路，与初见拍子无关，直接把状态按回作答态。
+      X.G.state = 'play';
       X.G.sentenceText = SENT;
       let from = textState.length;
       X.render();
@@ -239,6 +242,7 @@ module.exports = {
       X.resize();
       X.Store.data = {}; X.Store.settings = {};
       X.startSelectedLevel(0); X.ask();
+      X.G.state = 'play';   // 同上一条：跳过 §P0-1 的初见拍子，只验例句行的绘制通路
       const LONG = 'Bobby is eating a big red juicy apple today!!';
       const OK = 'Bobby eats an apple.';
       const maxW = 360 * 0.86;

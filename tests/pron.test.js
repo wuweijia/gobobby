@@ -95,8 +95,8 @@ module.exports = {
       };
       X.Store.data = {}; X.Store.settings = {}; X.G.hp = X.G.maxHp;
       X.startSelectedLevel(0);
-      await step(80, () => X.G.state !== 'intro');
-      assert.strictEqual(X.G.state, 'play', 'fixture: 走位结束应进入作答态');
+      await step(80, () => X.G.state === 'play');
+      assert.strictEqual(X.G.state, 'play', 'fixture: 走位+初见拍子结束应进入作答态');
       await h.advance(4000);              // 让出题的读词/复读彻底播完，别混进下面的窗口
       reset(h);
       X.G.pendingSpeak = false;           // 补读通道关掉：否则 play 分支会另起一次 echo

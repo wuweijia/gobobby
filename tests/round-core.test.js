@@ -184,11 +184,13 @@ module.exports = {
       const { X } = harness.load(); X.Store.data = {};
       X.startGame(); X.ask();
       for (let i = 0; i < 2; i++){                       // 连对 2 题
+        X.G.state = 'play';                             // §P0-1：首遇词出题停在 meet，这里只验连击账
         X.G.cooldown = 0;
         X.answer(X.G.options.find(o => o.correct));
         X.ask();
       }
       assert.strictEqual(X.G.round.combo, 2);
+      X.G.state = 'play';
       X.G.cooldown = 0;
       X.answer(X.G.options.find(o => !o.correct));       // 第 3 题答错
       assert.strictEqual(X.G.round.maxCombo, 2, '本只历史最高连击仍是 2');

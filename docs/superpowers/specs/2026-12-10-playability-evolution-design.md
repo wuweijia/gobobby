@@ -45,9 +45,12 @@ recover 重读该词 → 下一词。一只怪兽 = 3 词(Boss 4 词),一关 = 3
   展开三张卡进入 play。非首遇词完全不走这条分支。
 - 为什么是 P0:首遇是全游戏挫败率最高的瞬间,而现在它和复习词享受同等待遇。给 0.9s 的
   "认识一下"是把教学塞回游戏里,且不违反任何硬约束(无时限、无文字依赖、复用现有词 mp3)。
-- 兼容:不碰 SRS、不碰选项数;`meet` 态必须进 atmosphere 的 COLD 名单(不压暗)。
+- 兼容:不碰 SRS、不碰选项数;`meet` 态归 atmosphere 的 **HOT** 名单(维持压暗)。
+  **2026-12-10 实施裁定,修订本条初稿的 COLD 建议**:每词一次的 0.9s 明亮教学拍子若掉张力,
+  就是「亮→暗→亮」的忽明忽暗,正是 3–6 岁硬禁忌;meet 是战斗链路的一环,不是过场。
 - 验收/测试钩子:沙箱断言 ① 首遇词必经 `meet` 且时长 ≈0.9s;② 非首遇词 `meet` 不出现;
-  ③ `meet` 期间 onPointer 不吃选项点击;④ atmosphere 用例把 `meet` 加入 COLD 后仍全绿。
+  ③ `meet` 期间 onPointer 不吃选项点击;④ 大卡几何落在战场带内(底边不越 `L.optTop`)且水平居中;
+  ⑤ atmosphere 用例把 `meet` 加入 HOT 后仍全绿。
 - 成本:小。零新音频。
 
 ### P0-2 给孩子看的连击槽(streak meter)
@@ -59,6 +62,23 @@ recover 重读该词 → 下一词。一只怪兽 = 3 词(Boss 4 词),一关 = 3
 - 验收/测试钩子:hud 套件加 ① 三档点亮的几何不自交、不越屏(沿用 starStripLayout 的逐档切片姿势);
   ② 答错熄灭的 alpha 逐帧跳变 ≤0.20(频闪锁同款判据)。
 - 成本:小。
+
+#### M1 落地记录(2026-12-10)
+
+- P0-1 实现:`MEET_DUR=0.9` / `firstMeet(word)` / `ask()` 末段落 `G.meet` 并把 state 卡在 `meet` /
+  `update()` 的 `case 'meet'` 到点放行 / `drawMeet()` 画大卡并写 `L.meetRect`。`showBattle` 排除 meet
+  (三张卡整拍不画),`showHud` **包含** meet(血条星条不闪)。实页截图后两处修正:大卡宽度从 `W*0.78`
+  收到 `W*0.58`(否则整块战场被盖成模态窗,奥特曼和怪兽全看不见)、NEW 角标从卡片右上角外挂改到
+  卡片内侧左上(外挂会压住玩家名牌)。
+- P0-2 实现:`streakSlots(combo)` = 1/2/5 击 → 1/2/3 格(第 2 格对齐 `impact` 的金色重击门槛,
+  第 3 格对齐 `awardMonsterStars` 的额外星门槛)、`updateStreak(realDt)` 每帧平滑(升 0.16s / 掉 0.2s,
+  单帧跳变 0.083 ≤ 0.20)、`drawHud` 在胶囊正下方画三格并写 `L.streak`,同时把心形包围盒写进 `L.hearts`
+  供重叠断言使用。零数值改动:伤害仍恒 1,星星公式一字未动。
+- 夹具连带:首遇词出题不再直接落 play,故 `prefetch`/`pron`/`name`/`round-core` 四处「走位结束即作答」
+  的夹具改为跨过 meet;harness 新增 `toPlay(dt)` 助手(验 meet 自身的用例不许用)。
+- 测试:`tests/meet.test.js` 5 条 + `tests/streak.test.js` 4 条,`node tests/run.js` **187 passed / 0 failed**;
+  内置浏览器 file:// 实页重载后 console 零 error/warn,大卡与三格槽的实页像素见台账。
+  听感(初见拍子是否读词、是否与关卡播报撞车)沙箱与截图都证不了,仍需真机验收。
 
 ### P0-3 怪兽「招式表」:造型即性格
 

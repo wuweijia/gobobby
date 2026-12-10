@@ -6,7 +6,9 @@ const harness = require('./harness');
 // 两条底线写成了断言：① 压暗层绝不越过卡片顶（单词必须是画面里最亮的东西）；
 // ② 不做整屏实心覆盖、不做单帧跳变（3–6 岁，频闪与忽明忽暗是硬禁忌）。
 // 背景本身沙箱画不出像素，这里验的是「覆盖层的几何与 alpha 账」，观感只能靠浏览器截图。
-const HOT = ['intro', 'play', 'counter'];
+// meet（新词初见拍子）归 HOT：2026-12-10 裁定修订，见 docs/superpowers/specs/
+// 2026-12-10-playability-evolution-design.md §P0-1 与 tests/meet.test.js 第 5 条。
+const HOT = ['intro', 'meet', 'play', 'counter'];
 const COLD = ['title', 'select', 'recover', 'cheer'];
 const DT = 1/60;
 
