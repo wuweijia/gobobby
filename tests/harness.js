@@ -27,8 +27,10 @@ function extractScript(html){
 // 裂纹与余烬走 stroke()/circle()，沙箱的 rectLog 看不见，密度只能由纯函数暴露后断言。
 // 2026-12-10 §P1-2 追加 masteryStamp/stampBox/cardArtBox/cardTextBox：掌握印是 arc/starPath，
 // rectLog 与 textState 都登记不到，"印在哪个档位、遮不遮词图"只能由这四只纯函数暴露后断言。
+// 2026-12-11 §P1-3 追加 stickerSheet/reviewStickerDot/STICKERS_PER_SHEET/STICKER_BGS：贴纸格是
+// rr()+arc()、红点是 circle()，两条通道都看不见，落册读数只能由纯函数与 G.collSticker 断言。
 const EXPORTS = '{G,Store,BANK,LEVELS,ALL_WORDS,PALETTES,LEVEL_MONSTERS,REVIEW_STEPS,' +
-  'wordUsable,picKey,artLen,wordArtWidth,drawWordArt,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,cheerFade,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel,NAMED_LINES,streakSlots,MEET_DUR,monsterMoves,MONSTER_MOVES,startAdvance,bossEnraged,fxSlots,masteryStamp,stampBox,cardArtBox,cardTextBox}';
+  'wordUsable,picKey,artLen,wordArtWidth,drawWordArt,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,cheerFade,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel,NAMED_LINES,streakSlots,MEET_DUR,monsterMoves,MONSTER_MOVES,startAdvance,bossEnraged,fxSlots,masteryStamp,stampBox,cardArtBox,cardTextBox,stickerSheet,reviewStickerDot,STICKERS_PER_SHEET,STICKER_BGS}';
 
 function load(opts){
   opts = opts || {};

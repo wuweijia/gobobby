@@ -130,10 +130,13 @@ module.exports = {
     // ===== loadMeta 脏值收紧（C-2：本 Task 起 total 会被渲染）=====
     ['loadMeta 剥离旧档遗留 stickers 键、挡有限负数/非有限负 stars（只增不减档不许负初值）', () => {
       const { X, storeData } = harness.load();
-      // 本地旧档遗留的 stickers 脏数组（终审已裁该字段）：按键剥离，不连坐合法字段
+      // 被裁的旧字段是 stickers:{词→次数}；§P1-3 新增的复习贴纸三件套是**另一组键**，
+      // 所以这条迁移锁今天仍然成立：遗留的 stickers 键照旧剥离，合法字段一个不连坐。
       storeData[M_KEY] = JSON.stringify({ stars:12, unlocks:['pal1'], stickers:['apple'] });
       X.Store.loadMeta();
-      assert.deepStrictEqual(plain(X.Store.meta), { stars:12, unlocks:['pal1'] }, '遗留键不得残留；同档里合法的 stars 不能被连坐清掉');
+      assert.deepStrictEqual(plain(X.Store.meta),
+        { stars:12, unlocks:['pal1'], reviewStickers:0, reviewStickersViewed:0, reviewStickerWords:[] },
+        '遗留键不得残留；同档里合法的 stars 不能被连坐清掉');
       X.Store.saveMeta();
       assert.ok(!('stickers' in JSON.parse(storeData[M_KEY])), '剥离后再序列化，不得把遗留键写回去');
       storeData[M_KEY] = JSON.stringify({ stars:-50, unlocks:[] });

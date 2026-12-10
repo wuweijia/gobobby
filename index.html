@@ -929,6 +929,8 @@ const BANK = {
 };
 
 const ALL_WORDS = Object.values(BANK).flat();
+// 词面 → 词条（§P1-3 贴纸页按存档里的词键取图，逐帧 find 会被 789 词拖成每帧线性扫）
+const WORD_INDEX = new Map(ALL_WORDS.map(w => [w.w, w]));
 
 // 老设备会把新 emoji 渲染成豆腐块（□），卡片就不可猜了：运行时检测，把渲染不出来的词移出题库
 const emojiOk = (() => {
@@ -1009,13 +1011,23 @@ const META_KEY = 'ultraWordBattle.meta.v1';
 // 改名 / 换序 / 调阈值都会让收集册的剪影与真实解锁错位，改之前先对齐 tests/meta.test.js。
 const UNLOCK_STEPS = [[6,'pal1'],[12,'pal2'],[20,'dex1'],[30,'pal3'],[42,'dex2'],[56,'dex3']];
 
+// §P1-3 复习贴纸落册（spec 2026-12-10）：复习答对的贴纸进收集册，一页 6 格，集满换页。
+// 背景图案是这一页"是第几本"的唯一可读线索（3–6 岁不靠页码数字），所以图案必须每页不同、
+// 够用了就循环——加图案 = 加一整页的画法，四类足够让孩子把"又换了一本"读成进度。
+const STICKERS_PER_SHEET = 6;
+const STICKER_BGS = ['dots', 'waves', 'checks', 'zigzag'];
+// meta 的默认形状只此一份：loadMeta 缺字段补它、resetAll 清档回它，别再手写第三遍字面量。
+function defaultMeta(){
+  return { stars:0, unlocks:[], reviewStickers:0, reviewStickersViewed:0, reviewStickerWords:[] };
+}
+
 // 复习间隔（分钟）：见过没答对=10 分钟后再来；首次答对=半小时后复现一次，之后按天拉长
 const REVIEW_STEPS = [10, 30, 1440, 2880, 5760, 10080, 20160];
 
 const Store = {
   data: null,
   settings: null,
-  meta: { stars:0, unlocks:[] },   // 跨局成长档（loadMeta 会在 boot 时覆盖成存档值或默认）。持久贴纸字段已删：全代码零读写消费者，裁定见 spec 4.5，勿"顺手补回"
+  meta: defaultMeta(),   // 跨局成长档（loadMeta 会在 boot 时覆盖成存档值或默认）。复习贴纸自 spec 2026-12-10 §P1-3 起有消费者（收集册贴纸页 + 入口红点）；被裁掉的旧字段是 stickers:{词→次数}，键名不同、迁移锁仍由 tests/meta.test.js 钉着
 
   load(){
     try {
@@ -1047,14 +1059,27 @@ const Store = {
       const raw = localStorage.getItem(META_KEY);
       m = raw ? JSON.parse(raw) : null;
     } catch(e){ m = null; }
-    if (!m || typeof m !== 'object' || Array.isArray(m)) m = { stars:0, unlocks:[] };
+    if (!m || typeof m !== 'object' || Array.isArray(m)) m = defaultMeta();
     // 字段级默认：stars 必须是有限正数——本档只增不减，Task 9 起 total 会被直接渲染，
     // 负数（即便有限）会让收集册显示一个不可能的读数；非数字则会让 addStars 的 += 变字符串拼接。
-    // v1 形状恒为 stars/unlocks 两字段：本地旧档多出来的键（含已裁掉的贴纸集，数组脏值也算）
-    // 在这里按已知键拷贝直接丢弃，saveMeta 永不再写回（迁移锁由 tests/meta.test.js 钉死）。
-    this.meta = { stars:m.stars, unlocks:m.unlocks };
+    // v1 形状里没写过的键（含被裁掉的 stickers:{词→次数}，数组脏值也算）在这里按已知键拷贝
+    // 直接丢弃，saveMeta 永不再写回（迁移锁由 tests/meta.test.js 钉死）。
+    this.meta = { stars:m.stars, unlocks:m.unlocks,
+                  reviewStickers:m.reviewStickers, reviewStickersViewed:m.reviewStickersViewed,
+                  reviewStickerWords:m.reviewStickerWords };
     this.meta.stars = (typeof m.stars === 'number' && isFinite(m.stars) && m.stars > 0) ? m.stars : 0;
     if (!Array.isArray(m.unlocks)) this.meta.unlocks = [];
+    // §P1-3 复习贴纸三件套：张数与星数同律（只增、非负、夹成整数）。已读进度夹进 [0, 总数]，
+    // 否则"看过的比拿到的多"会让红点永远不亮；词面列表夹到当前页的格数，脏档也不能画出幽灵贴纸。
+    const rv = (typeof m.reviewStickers === 'number' && isFinite(m.reviewStickers) && m.reviewStickers > 0)
+      ? Math.floor(m.reviewStickers) : 0;
+    this.meta.reviewStickers = rv;
+    this.meta.reviewStickersViewed = Math.min(
+      (typeof m.reviewStickersViewed === 'number' && isFinite(m.reviewStickersViewed) && m.reviewStickersViewed > 0)
+        ? Math.floor(m.reviewStickersViewed) : 0, rv);
+    const fill = stickerSheet(rv).fill;
+    this.meta.reviewStickerWords = (Array.isArray(m.reviewStickerWords)
+      ? m.reviewStickerWords.filter(w => typeof w === 'string') : []).slice(0, fill);
   },
 
   saveMeta(){
@@ -1077,11 +1102,38 @@ const Store = {
     return { total: this.meta.stars, newlyUnlocked };
   },
 
+  // §P1-3 落一张复习贴纸：计数与页内容必须同时动——页内容只装当前这一页，换页那一拍清空重贴，
+  // 于是「词面张数 == 当前页应得格数」成了恒等式（tests/stickers.test.js 钉这条）。
+  addReviewSticker(word){
+    const m = this.meta;
+    m.reviewStickers = (m.reviewStickers || 0) + 1;
+    const key = typeof word === 'string' ? word : '';
+    if ((m.reviewStickers - 1) % STICKERS_PER_SHEET === 0) m.reviewStickerWords = [key];
+    else {
+      if (!Array.isArray(m.reviewStickerWords)) m.reviewStickerWords = [];
+      m.reviewStickerWords.push(key);
+      if (m.reviewStickerWords.length > STICKERS_PER_SHEET) m.reviewStickerWords.shift();
+    }
+    this.saveMeta();
+    return m.reviewStickers;
+  },
+
+  // 贴纸页真的画出来了才算"看过"：返回值表示是否发生变化，让 drawCollection 只在第一次
+  // 翻到那一页时写一次盘，而不是每帧同步写 localStorage。
+  markReviewStickersSeen(){
+    const m = this.meta;
+    const total = m.reviewStickers || 0;
+    if ((m.reviewStickersViewed || 0) >= total) return false;
+    m.reviewStickersViewed = total;
+    this.saveMeta();
+    return true;
+  },
+
   // 统一重置（spec 5）：清 progress + meta 并写盘；settings.v1 一个字节都不动。
   // 视图态（G.stats / G.review / G.round / 到期数缓存）留给 Teacher 面板的接线去清。
   resetAll(){
     this.data = {}; this.save();
-    this.meta = { stars:0, unlocks:[] }; this.saveMeta();
+    this.meta = defaultMeta(); this.saveMeta();
   },
 
   entry(word){
@@ -1206,6 +1258,21 @@ function isUnlocked(id){ return (Store.meta.unlocks || []).includes(id); }
 function unlockedPalIdx(){
   const extra = Object.keys(PAL_UNLOCK).filter(id => isUnlocked(id)).map(id => PAL_UNLOCK[id]);
   return BASE_PAL_IDX.concat(extra).sort((a, b) => a - b);
+}
+
+// 复习贴纸的落册读数（§P1-3）：第几张 → 第几页 + 该页亮几格 + 页背景。
+// 换页发生在"贴下第 7 张"那一拍而不是第 6 张：孩子得先看见一页贴满，才知道自己集满了一本。
+function stickerSheet(total){
+  const n = (typeof total === 'number' && isFinite(total) && total > 0) ? Math.floor(total) : 0;
+  if (!n) return { sheet:0, fill:0, bg:STICKER_BGS[0] };
+  const sheet = Math.floor((n - 1) / STICKERS_PER_SHEET);
+  return { sheet, fill: ((n - 1) % STICKERS_PER_SHEET) + 1, bg: STICKER_BGS[sheet % STICKER_BGS.length] };
+}
+// 收集册入口的红点：落册数 > 已读数。纯函数而不是画完才置位，用例才能在"翻到贴纸页之前"
+// 断言红点还亮着（只看成长页不构成"看过"）。
+function reviewStickerDot(){
+  const m = Store.meta || defaultMeta();
+  return (m.reviewStickers || 0) > (m.reviewStickersViewed || 0);
 }
 
 // 单词池：优先复习到期的词，其次新词，最后才是已熟练的
@@ -2520,6 +2587,12 @@ const G = {
   collPanel: null,
   collClose: null,
   collRects: [],
+  // §P1-3 收集册的第二个页签：'grow' = 原 6 格成长阶梯，'sticker' = 复习贴纸页。
+  // collTabs = 页签命中矩形、collSticker = 贴纸页读数，都由 drawCollection 每帧写、关闭即清。
+  collTab: 'grow',
+  collTabs: [],
+  collSticker: null,
+  stkPop: null,   // 贴纸入场拍子起点（靠 G.t 自行过期，不需要在关闭处清）
   clearUnlock: null,
   // mini 结算页（Task 7）：clear / remedy 各自挂 quiz = { round, cur, answered, done,
   // timeout, hint, hintT, resolved }；判定集就是 quiz.round.words（≤3 词，RULING T7-7）；
@@ -2775,7 +2848,7 @@ function startGame(){
   G.review = null;   // 战斗开始：复习分派必须彻底失效（answer() 按 G.review 分派）
   G.collection = false;   // 收集册是选关页浮层（Task 9）：离开地图即收起（RULING T9-3）
   // T9-M3：浮层命中矩形与 collection 态一起清，和 exitToSelect 对齐（否则残留格子继续吞点击）
-  G.collPanel = null; G.collClose = null; G.collRects = [];
+  G.collPanel = null; G.collClose = null; G.collRects = []; G.collTabs = []; G.collSticker = null; G.collTab = 'grow';
   G.stars = 0;
   G.maxStars = MAX_LEVEL_STARS;   // RULING T10-3：每只封顶 3/4/5 → 3+4+5=12（第 1 只种子 0 吃不到连击星，详见 MAX_LEVEL_STARS 注释）
   G.gold = false;
@@ -3339,7 +3412,7 @@ function restartGame(){
   G.round = null;
   G.review = null;   // 同 startGame：重开战斗前终结复习分派
   G.collection = false;   // 同 startGame：收起收集册浮层（Task 9）
-  G.collPanel = null; G.collClose = null; G.collRects = [];   // T9-M3：同 startGame/exitToSelect
+  G.collPanel = null; G.collClose = null; G.collRects = []; G.collTabs = []; G.collSticker = null; G.collTab = 'grow';   // T9-M3：同 startGame/exitToSelect
   G.stats = {};
   G.combo = 0;       // 同 startGame：连击与跨只携带种子一起归零
   G.streakLit = 0; G.streakFill = [0, 0, 0]; G.meet = null;   // 同 startGame：槽与初见拍子一起归位
@@ -3373,7 +3446,7 @@ function exitToSelect(){
   G.reviewBackRect = null;
   // 收集册（Task 9）：离开地图收起浮层并清命中矩形，防止残留矩形继续吞 select 态点击
   G.collection = false;
-  G.collPanel = null; G.collClose = null; G.collRects = [];
+  G.collPanel = null; G.collClose = null; G.collRects = []; G.collTabs = []; G.collSticker = null; G.collTab = 'grow';
   G.monster = null;
   // 终审：跨局的战斗呈现态一并清掉。重进战斗全靠 startGame/startRound 归零才不可观测，
   // 但兄弟字段都是刻意 scrub 过的，星星/连击残留不该留给下一个模式的入口。
@@ -3530,6 +3603,8 @@ function reviewAnswer(opt){
     G.options.forEach(o => { if (!o.correct) o.state = 'dim'; });
     if (G.soundOn) Pron.say(G.question.word.w, 'en-US', { rate:0.8, pitch:1.05 });
     G.review.stickers++;
+    // §P1-3：会话计数只管这一趟的读数，落册才是跨局的收集物（答错不到这里，所以贴纸=答对数）。
+    Store.addReviewSticker(G.question.word.w);
     if (res.next.done) finishReviewGroup();
     else G.review.nextQ = true;   // 冷却结束后由 update 的 play 分支出本组下一题（无超时器）
   } else {
@@ -5724,6 +5799,17 @@ function drawLevelSelect(){
   ctx.font = `900 ${fitFontSize(colText, colW*0.86, rvH*0.40, 900)}px ${FONT}`;
   ctx.fillStyle = '#173f68';
   ctx.fillText(colText, colX + colW/2, rvY + rvH/2 + 1*s);
+  // §P1-3 入口红点：有"还没看过的复习贴纸"时亮一次，翻到贴纸页即灭。放在胶囊右上角——
+  // 文字是垂直居中的，角上永远没有字形，最小屏也不会让红点压字或被屏幕右缘切断。
+  if (reviewStickerDot()){
+    const dr = Math.max(5, Math.min(rvH*0.22, 11*s));
+    circle(colX + colW - dr*0.72, rvY + dr*0.72, dr, '#ff4d5e');
+    ctx.lineWidth = Math.max(1.5, 2*s);
+    ctx.strokeStyle = '#fff6f6';
+    ctx.beginPath();
+    ctx.arc(colX + colW - dr*0.72, rvY + dr*0.72, dr, 0, TAU);
+    ctx.stroke();
+  }
   ctx.restore();
 
   ctx.restore();
@@ -5836,12 +5922,63 @@ function drawCollection(){
   ctx.restore();
   G.collClose = { x: ccx - cs*0.66, y: ccy - cs*0.66, w: cs*1.32, h: cs*1.32 };
 
+  // 页签条（spec 2026-12-10 §P1-3）：收集册从"一页六格"变成两页——成长阶梯 + 复习贴纸页。
+  // 标签只放图形（星 vs 一张小贴纸），前阅读期读不出文字；未看过的贴纸在右标签顶一枚红点，
+  // 否则进册以后孩子不知道去哪儿领奖励。
+  const pad = Math.min(22*s, panelW*0.045);
+  const tabW = Math.min(panelW*0.36, 168*s);
+  const tabH = Math.max(24, Math.min(38*s, panelH*0.10));
+  const tabY = headY + headSize*0.92 + Math.min(12*s, panelH*0.03);
+  const tabGap = Math.max(6*s, panelW*0.02);
+  const freshDots = reviewStickerDot();
+  G.collTabs = [];
+  for (let i = 0; i < 2; i++){
+    const id = i ? 'sticker' : 'grow';
+    const tx = W/2 - (tabW*2 + tabGap)/2 + i*(tabW + tabGap);
+    const on = G.collTab === id;
+    rr(tx, tabY, tabW, tabH, tabH/2);
+    ctx.fillStyle = on ? 'rgba(255,222,120,0.95)' : 'rgba(150,180,205,0.16)';
+    ctx.fill();
+    ctx.lineWidth = 3*s;
+    ctx.strokeStyle = on ? '#f0a500' : 'rgba(150,190,225,0.6)';
+    ctx.stroke();
+    const icx = tx + tabW/2, icy = tabY + tabH/2;
+    ctx.save();
+    if (!i){
+      starPath(icx, icy, tabH*0.30, tabH*0.14, 5, -Math.PI/2);
+      ctx.fillStyle = on ? '#8a5200' : '#7d94ac';
+      ctx.fill();
+    } else {
+      const q = tabH*0.52;
+      rr(icx - q/2, icy - q/2, q, q, q*0.30);
+      ctx.fillStyle = on ? '#fffaf0' : 'rgba(224,237,250,0.8)';
+      ctx.fill();
+      ctx.lineWidth = 2.4*s;
+      ctx.strokeStyle = on ? '#f0a500' : '#7d94ac';
+      ctx.stroke();
+      starPath(icx, icy, q*0.30, q*0.14, 5, -Math.PI/2);
+      ctx.fillStyle = on ? '#f0a500' : '#7d94ac';
+      ctx.fill();
+      if (freshDots) circle(icx + q*0.56, icy - q*0.56, Math.max(4, tabH*0.17), '#ff4d5e');
+    }
+    ctx.restore();
+    G.collTabs.push({ id, x: tx, y: tabY, w: tabW, h: tabH });
+  }
+
+  const gridTop = tabY + tabH + Math.min(18*s, panelH*0.04);
+  if (G.collTab === 'sticker'){
+    drawStickerPage(px + pad, gridTop, panelW - pad*2, py + panelH - pad - gridTop);
+    ctx.restore();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    return;
+  }
+  G.collSticker = null;    // 回到成长页就交还贴纸读数，不留上一次的幽灵数据
+
   // 6 格网格：横屏 3×2，竖屏 2×3
   const cols = LANDSCAPE ? 3 : 2;
   const rows = Math.ceil(UNLOCK_STEPS.length / cols);
   const gap = Math.min(12*s, panelW*0.025);
-  const pad = Math.min(22*s, panelW*0.045);
-  const gridTop = headY + headSize*0.92 + Math.min(26*s, panelH*0.06);
   const gw = (panelW - pad*2 - gap*(cols-1)) / cols;
   const gh = Math.min(gw*0.82, (py + panelH - pad - gridTop - gap*(rows-1)) / rows);
   G.collRects = [];
@@ -5907,6 +6044,142 @@ function drawCollection(){
   ctx.restore();
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
+}
+
+// 贴纸页底纹（spec 2026-12-10 §P1-3）：一页一种图案，换页即换图。前阅读期不读页码，
+// "这一本的纸不一样"就是"我又集满了一本"的唯一线索，所以四类图案要在小尺寸下也分得开：
+// 点阵 / 波纹 / 方格 / 折线，全部低对比度压在白纸底上，贴纸本体永远盖在它上面。
+function drawStickerBg(bg, x, y, w, h){
+  const s = S;
+  ctx.save();
+  rr(x, y, w, h, 18*s);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(248,252,255,0.92)';
+  ctx.fillRect(x, y, w, h);
+  const step = Math.max(14, 24*s);
+  if (bg === 'checks'){
+    ctx.fillStyle = 'rgba(255,196,87,0.16)';
+    for (let yy = y, r = 0; yy < y + h; yy += step, r++)
+      for (let xx = x + ((r % 2) ? step : 0); xx < x + w; xx += step*2) ctx.fillRect(xx, yy, step, step);
+  } else if (bg === 'dots'){
+    ctx.fillStyle = 'rgba(150,190,225,0.20)';
+    for (let yy = y + step*0.5; yy < y + h; yy += step)
+      for (let xx = x + step*0.5; xx < x + w; xx += step) circle(xx, yy, step*0.13);
+  } else if (bg === 'waves'){
+    ctx.strokeStyle = 'rgba(120,180,235,0.24)';
+    ctx.lineWidth = Math.max(2, 2.4*s);
+    for (let yy = y + step*0.7, k = 0; yy < y + h; yy += step, k++){
+      ctx.beginPath();
+      for (let xx = x; xx <= x + w; xx += Math.max(4, 6*s)){
+        const wy = yy + Math.sin(xx / step + k) * step*0.18;
+        if (xx === x) ctx.moveTo(xx, wy); else ctx.lineTo(xx, wy);
+      }
+      ctx.stroke();
+    }
+  } else {
+    ctx.strokeStyle = 'rgba(120,190,150,0.26)';
+    ctx.lineWidth = Math.max(2, 2.6*s);
+    for (let yy = y + step*0.6; yy < y + h; yy += step){
+      ctx.beginPath();
+      let up = true;
+      for (let xx = x; xx <= x + w; xx += step*0.6){
+        const zy = yy + (up ? -step*0.20 : step*0.20);
+        if (xx === x) ctx.moveTo(xx, zy); else ctx.lineTo(xx, zy);
+        up = !up;
+      }
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+// 复习贴纸页（spec 2026-12-10 §P1-3）：一页 6 格，落几张亮几张，贴满 6 张才翻下一页。
+// 词面就是贴纸图案——"dog 的那张贴纸"比"第 3 张金星"对一个 5 岁孩子有信息量得多；
+// 词从词库里退掉时（老档遗留）画一枚兜底星，绝不让格子空着或抛异常（同 T9-M2 的灰格先例）。
+function drawStickerPage(bx, by, bw, bh){
+  const s = S;
+  const m = Store.meta;
+  const sh = stickerSheet(m.reviewStickers);
+  const words = Array.isArray(m.reviewStickerWords) ? m.reviewStickerWords : [];
+  const total = m.reviewStickers || 0;
+  const unseen = total - (m.reviewStickersViewed || 0);
+  // 入场拍子只在"这一页刚被看到"的 1.4s 内跑（G.stkPop 靠时间自行失效，不必在关闭处清）
+  const fresh = (G.stkPop && total > 0 && G.t - G.stkPop.t0 < 1.4) ? Math.min(G.stkPop.n, sh.fill) : 0;
+  const capH = Math.min(26*s, bh*0.14);
+  const areaH = bh - capH;
+  drawStickerBg(sh.bg, bx, by, bw, areaH);
+  // 恒 3 列 × 2 行，不跟成长页的 LANDSCAPE ? 3 : 2 走：竖屏 2 列会让每格被压成 2:1 的横条
+  //（面板高度先撞 480 上限、宽度没有），贴纸是要被认出来的方块物件，方一点比多留一行重要。
+  const cols = 3;
+  const rows = Math.ceil(STICKERS_PER_SHEET / cols);
+  const gap = Math.min(14*s, bw*0.035);
+  const gw = (bw - gap*(cols-1)) / cols;
+  const gh = Math.min(gw*0.9, (areaH - gap*(rows-1)) / rows);
+  const ox = bx + (bw - (gw*cols + gap*(cols-1)))/2;
+  const oy = by + Math.max(0, (areaH - (gh*rows + gap*(rows-1)))/2);
+  G.collSticker = { sheet: sh.sheet, fill: sh.fill, bg: sh.bg, rects: [], words: [] };
+  for (let i = 0; i < STICKERS_PER_SHEET; i++){
+    const rx = ox + (i % cols)*(gw + gap), ry = oy + Math.floor(i / cols)*(gh + gap);
+    const lit = i < sh.fill && i < words.length;
+    G.collSticker.rects.push({ x:rx, y:ry, w:gw, h:gh, lit, word: lit ? words[i] : '' });
+    if (lit) G.collSticker.words.push(words[i]);
+    ctx.save();
+    if (!lit){
+      // 空格：虚线描边的空位，让孩子看得见"还差几张"
+      rr(rx, ry, gw, gh, 14*s);
+      ctx.setLineDash([Math.max(3, 5*s), Math.max(3, 4*s)]);
+      ctx.lineWidth = 2.4*s;
+      ctx.strokeStyle = 'rgba(150,180,205,0.5)';
+      ctx.stroke();
+      ctx.restore();
+      continue;
+    }
+    let sc = 1;
+    if (fresh && i >= sh.fill - fresh){
+      const k = clamp((G.t - G.stkPop.t0 - Math.max(0, i - (sh.fill - fresh))*0.08) / 0.32, 0, 1);
+      sc = 0.6 + 0.4*k + (k < 1 ? 0.10*Math.sin(k*Math.PI) : 0);
+      ctx.globalAlpha = 0.4 + 0.6*k;
+    }
+    const cx = rx + gw/2, cy = ry + gh/2;
+    ctx.translate(cx, cy);
+    ctx.scale(sc, sc);
+    ctx.translate(-cx, -cy);
+    ctx.shadowColor = 'rgba(60,90,120,0.20)';
+    ctx.shadowBlur = 10*s;
+    ctx.shadowOffsetY = 3*s;
+    rr(rx, ry, gw, gh, 14*s);
+    ctx.fillStyle = '#fffdf6';
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    rr(rx, ry, gw, gh, 14*s);
+    ctx.lineWidth = 3*s;
+    ctx.strokeStyle = '#ffc457';
+    ctx.stroke();
+    const word = WORD_INDEX.get(words[i]);
+    if (word){
+      drawWordArt(word, cx, cy, Math.min(gw*0.52, gh*0.56), gw*0.82);
+    } else {
+      starPath(cx, cy, Math.min(gw, gh)*0.30, Math.min(gw, gh)*0.14, 5, -Math.PI/2);
+      ctx.fillStyle = '#ffc457';
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  // 页底读数：★ × 总数（与复习结束页同一套语汇），右侧页序点 = 集满过几本的可见证据
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const capY = by + areaH + capH/2;
+  ctx.font = `900 ${Math.max(12, Math.min(20*s, capH*0.72))}px ${FONT}`;
+  ctx.fillStyle = '#f0a500';
+  ctx.fillText('★ × ' + total, bx + bw*0.34, capY);
+  const pipR = Math.max(3, Math.min(5*s, capH*0.20));
+  const pipN = Math.min(5, sh.sheet + 1);
+  for (let i = 0; i < pipN; i++){
+    circle(bx + bw*0.66 + i*(pipR*2.6), capY, pipR, i === pipN - 1 ? '#ff9d1f' : 'rgba(150,180,205,0.55)');
+  }
+  // 翻到这一页才算"看过"：只在真有新贴纸时写一次盘（逐帧写 = 低端平板每帧同步 IO）
+  if (unseen > 0 && Store.markReviewStickersSeen()) G.stkPop = { t0: G.t, n: unseen };
 }
 
 function startSelectedLevel(idx){
@@ -7386,7 +7659,13 @@ function onPointer(x, y){
   if (G.state === 'select' && G.collection){
     if (!inRect(G.collPanel) || inRect(G.collClose)){
       G.collection = false;
-      G.collPanel = null; G.collClose = null; G.collRects = [];
+      G.collPanel = null; G.collClose = null; G.collRects = []; G.collTabs = []; G.collSticker = null; G.collTab = 'grow';
+      return;
+    }
+    // 页签切换（spec 2026-12-10 §P1-3）：面板之内、✕ 之外的第一优先命中就是两个页签。
+    // 两页共用同一个浮层而不是新开 G.state（RULING T9-3 同源：命中结算必须留在 onPointer 最前）。
+    for (const tb of (G.collTabs || [])){
+      if (inRect(tb)){ G.collTab = tb.id; return; }
     }
     return;
   }

@@ -166,6 +166,45 @@ recover 重读该词 → 下一词。一只怪兽 = 3 词(Boss 4 词),一关 = 3
   ③ 红点只在有新贴纸时亮、看完即灭。
 - 成本:中。
 
+#### M3 落地记录(2026-12-11 · P1-3)
+
+- 实现:`Store.addReviewSticker(word)` / `markReviewStickersSeen()` 两个写盘口 + `stickerSheet(total)` /
+  `reviewStickerDot()` 两个纯函数 + 绘制体 `drawStickerBg(bg,...)` / `drawStickerPage(bx,by,bw,bh)`。
+  记账点只有一处:`reviewAnswer` 的答对分支(`G.review.stickers++` 之后)——答错不到这里,所以贴纸数恒等于答对数;
+  战斗路径 `answer()` 完全不碰它(用例 7 钉住,否则打怪兽白拿复习奖励,两个 sink 就混成一个)。
+  收集册仍是浮层态(承接 RULING T9-3),第二页用面板内页签 `G.collTabs` 而不是新 `G.state`。
+- **持久化刻意不复用旧 `stickers` 键**:meta 新增 `reviewStickers / reviewStickersViewed / reviewStickerWords`
+  三键。终审裁掉的 `stickers:{词→次数}` 是"每词几张贴纸",语义与"第几张/哪一页"正交;键名不同,
+  `tests/meta.test.js` 那条"旧档遗留 stickers 键必须被剥离"的迁移锁原样成立,不必改写历史裁定。
+  默认形状收敛成唯一一份 `defaultMeta()`(`loadMeta` 缺字段补它、`resetAll` 清档回它),避免第三遍手写字面量。
+- **换页发生在贴下第 7 张那一拍**,不是第 6 张:`sheet = floor((n-1)/6)`。先让孩子看见"这一页贴满了",
+  再给他一本新的;若第 6 张就翻页,满页状态在界面上从未存在过。页内容只装当前页,换页即清空词面,
+  于是有恒等式 `words.length === fill`——这条断言正是钉"计数涨了、册子没跟上"的那种漏账。
+  `reviewStickerWords` 在 `loadMeta` 里钳到当前页 fill,脏档不会画出上一本的鬼影。
+- **红点只在贴纸页真的被画出时记账**:`reviewStickerDot()` 是纯判据(total > viewed),
+  消红点走 `drawStickerPage` 末尾的 `markReviewStickersSeen()`(幂等,只写一次盘)。只看成长页不算看——
+  否则孩子一开册就被"清账",奖励永远追不上入口。入场拍子 `G.stkPop` 靠 `G.t` 自行过期(1.4s),
+  不需要在关闭处清理,也不会卡住红点。
+- **几何裁定:贴纸页恒 3 列 × 2 行,不继承成长页的 `LANDSCAPE ? 3 : 2`**。竖屏 2 列时 panelH 先撞 480 上限,
+  每格被压成 2.15:1 的横条,词面 emoji 缩成一条线。恒 3 列后实测(单格 CSS px):
+  320×568 → 83.1×74.7、360×691 → 93.9×84.5、618×738 → 111×100 左右、150×260 → 38.9×35.0、
+  900×300 → 100.9×63.4、1280×800 → 171.2×140.9,全部 ≥24 px 且宽高比 ≤1.8,并已写进用例 8。
+- 贴纸图案用**词面 emoji**(`WORD_INDEX` 查表,词退库时兜底画星),而不是"第 N 张金星":
+  对 5 岁孩子,"我集到了狗和猫"比"我集到了 9 张一样的星"有信息量,也顺带把复习页和图鉴页接上。
+  页背景 `STICKER_BGS = ['dots','waves','checks','zigzag']` 四类循环,是"换了一本"的唯一可读线索(不写页码数字)。
+- 测试:`tests/stickers.test.js` 8 条(答对才落册、换页阈值、落册格数一致、红点全周期、落盘/resetAll/写盘抖动、
+  脏档钳制、战斗不落贴纸、六视口几何),`node tests/run.js` **214 passed / 0 failed**。
+  meta 形状变更连带更新 6 条既有形状锁(meta 5 条 + star-sink 1 条):断言从"字面量键集"改为对着 `EMPTY()` 比,
+  下次再加键只改一处。
+- 真浏览器(file:// 强刷)实测:COLLECTION 入口右上红点肉眼可读;面板内两枚页签(187.5 / 312.9, w 117.6 h 26.6)
+  且 sticker 页签带红点;成长页仍是 6 格几何零改动;5 张贴纸 → 5 格亮 + 1 格虚线空位 + 页底 `★ × 5` 与单枚页序点;
+  翻到 `reviewStickers = 7/9` 后背景由 dots 换 waves、页序点亮两枚且第二枚高亮;入场拍子首帧新格明显缩小降透明、
+  90 帧后全部收敛为满格;切到贴纸页后 `reviewStickerDot()` 转 false 且 `reviewStickersViewed` 一次写平;
+  console **0 error / 0 warn**。
+- 边界:沙箱 `rectLog` 只登记 `fillRect`,贴纸格是 `rr()`、红点是 `circle()`——两条通道都看不见,
+  所以几何只能靠"纯函数暴露 + 真页取证"这一对组合钉;而"两跳(入口 → 页签)对 5 岁是否够直白""四种背景图案
+  真机是否分得开"仍属观感判断,须真机验收。
+
 ### P1-4 第三颗心前的「护盾」(失败体验软化)
 
 - 机制:每局一次,当玩家即将从 1 心掉到 0 心时,奥特曼举盾挡下这次反击(演出 0.8s,心不掉),

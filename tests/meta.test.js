@@ -1,5 +1,5 @@
-// Task 8：meta.v1 跨局存档（累计星 / 解锁）+ 统一重置。终审判定：持久贴纸字段已裁掉（无消费者），
-// 本文件同时锁住"旧档带 stickers 键 → 读取容忍、写回前剥离"的迁移行为。
+// Task 8：meta.v1 跨局存档（累计星 / 解锁）+ 统一重置。终审判定的 stickers:{词→次数} 因无消费者被裁，
+// 本文件同时锁住"旧档带该键 → 读取容忍、写回前剥离"的迁移行为（§P1-3 新增的复习贴纸是另一组键）。
 // 分层：Store 只管数据与写盘（且绝不碰 settings.v1）；二次确认、视图清理、回地图都在
 // Teacher 面板的接线里（RULING T8-1：不许把现有的 "Reset session" 改成清全档）。
 const assert = require('assert');
@@ -11,7 +11,10 @@ const M_KEY = 'ultraWordBattle.meta.v1';
 // 解锁阶梯契约（spec 4.5）：写死在测试里，实现改名/换序/调阈值都必须炸（Task 9 读这些 id）
 const LADDER = [[6,'pal1'],[12,'pal2'],[20,'dex1'],[30,'pal3'],[42,'dex2'],[56,'dex3']];
 const ALL_IDS = LADDER.map(x => x[1]);
-const EMPTY = () => ({ stars:0, unlocks:[] });
+// 默认档形状 = index.html 的 defaultMeta()。§P1-3（spec 2026-12-10）给复习加了三个跨局键：
+// 累计张数 / 已读张数 / 当前页词面。被终审裁掉的旧字段 stickers:{词→次数} 仍然不认，
+// 本文件的迁移锁照旧钉它（键名不同，两件事互不覆盖）。
+const EMPTY = () => ({ stars:0, unlocks:[], reviewStickers:0, reviewStickersViewed:0, reviewStickerWords:[] });
 
 // 沙箱 realm 里造出的对象/数组，其原型不是宿主 realm 的，deepStrictEqual 会因原型不同而失败
 // （既有套件因此只用值断言）。这里用 JSON 往返把值搬回宿主 realm，再严格比形状。
@@ -92,7 +95,8 @@ module.exports = {
       assert.deepStrictEqual(plain(first.newlyUnlocked), ALL_IDS, '阶梯 id/顺序是 Task 9 的契约');
       assert.deepStrictEqual(plain(X.Store.meta.unlocks), ALL_IDS);
       assert.deepStrictEqual(plain(X.Store.addStars(40).newlyUnlocked), [], '阶梯走完后再加星不产生 id');
-      assert.deepStrictEqual(Object.keys(X.Store.meta).sort(), ['stars','unlocks'], 'meta 形状锁死为两键：addStars 不得复活任何幽灵字段');
+      assert.deepStrictEqual(Object.keys(X.Store.meta).sort(), Object.keys(EMPTY()).sort(),
+        'meta 形状锁死为默认那几键：addStars 不得复活任何幽灵字段');
       // 小额累加必须得到同一集合（证明解锁只看累计值，与加注方式无关）
       zeroMeta(X);
       for (let i = 0; i < 57; i++) X.Store.addStars(1);
@@ -119,14 +123,14 @@ module.exports = {
       storeData[M_KEY] = JSON.stringify({ stars:13, unlocks:['pal1'] });
       X.Store.loadMeta();
       assert.strictEqual(X.Store.meta.stars, 13, '合法的 stars/unlocks 必须保留');
-      assert.deepStrictEqual(plain(X.Store.meta), { stars:13, unlocks:['pal1'] }, '缺档补齐后的形状恰好就是两键');
+      assert.deepStrictEqual(plain(X.Store.meta), Object.assign(EMPTY(), { stars:13, unlocks:['pal1'] }), '缺档补齐后的形状恰好就是默认那几键');
     }],
     ['saveMeta 真的把 meta.v1 写进 localStorage 并能读回', () => {
       const { X, storeData } = harness.load(); zeroMeta(X);
       X.Store.addStars(12);
       X.Store.saveMeta();
       assert.ok(typeof storeData[M_KEY] === 'string', 'meta 必须落盘（key 独立于 progress）');
-      assert.deepStrictEqual(JSON.parse(storeData[M_KEY]), { stars:12, unlocks:['pal1','pal2'] });
+      assert.deepStrictEqual(JSON.parse(storeData[M_KEY]), Object.assign(EMPTY(), { stars:12, unlocks:['pal1','pal2'] }));
       // 只写 meta 键：addStars 不得顺手把成长档混进 progress.v1（词表遍历会被污染）
       const progRaw = storeData[P_KEY];
       assert.ok(progRaw === undefined || progRaw === '{}', 'addStars 不该写 progress.v1（实得 ' + progRaw + '）');
@@ -135,7 +139,8 @@ module.exports = {
       X.Store.loadMeta();
       assert.strictEqual(X.Store.meta.stars, 12, '重启后读回累计星');
       assert.deepStrictEqual(plain(X.Store.meta.unlocks), ['pal1','pal2'], '重启后读回解锁（不会重新锁上）');
-      assert.deepStrictEqual(plain(X.Store.meta), { stars:12, unlocks:['pal1','pal2'] }, '往返后的形状仍是两键，贴纸字段不许复活');
+      assert.deepStrictEqual(plain(X.Store.meta), Object.assign(EMPTY(), { stars:12, unlocks:['pal1','pal2'] }),
+        '往返后的形状仍是默认那几键，被裁的 stickers:{词→次数} 不许复活');
     }],
     ['resetAll 清 progress+meta 并写盘、保留 settings、不动视图态', () => {
       const { X, storeData } = harness.load(); zeroMeta(X);
