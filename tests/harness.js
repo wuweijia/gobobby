@@ -29,8 +29,12 @@ function extractScript(html){
 // rectLog 与 textState 都登记不到，"印在哪个档位、遮不遮词图"只能由这四只纯函数暴露后断言。
 // 2026-12-11 §P1-3 追加 stickerSheet/reviewStickerDot/STICKERS_PER_SHEET/STICKER_BGS：贴纸格是
 // rr()+arc()、红点是 circle()，两条通道都看不见，落册读数只能由纯函数与 G.collSticker 断言。
+// 2026-12-11 §P1-4 追加 shieldSaves/runMaxHp/BASE_MAX_HP/GENTLE_MAX_HP/SHIELD_DUR/shieldLayout/
+// viewScale/hudHeartsLayout/resumeFromRemedy/teacherListFit：盾面是渐变+stroke() 的六边形，rectLog 完全看不见，
+// 只能靠纯函数问几何；S 是 resize 里重赋值的 let，EXPORTS 拿不到新值，故改走 viewScale() 函数口；
+// 教师面板的词表行高/行数没有发布任何矩形，只能把排版判据本身抽出来断言。
 const EXPORTS = '{G,Store,BANK,LEVELS,ALL_WORDS,PALETTES,LEVEL_MONSTERS,REVIEW_STEPS,' +
-  'wordUsable,picKey,artLen,wordArtWidth,drawWordArt,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,cheerFade,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel,NAMED_LINES,streakSlots,MEET_DUR,monsterMoves,MONSTER_MOVES,startAdvance,bossEnraged,fxSlots,masteryStamp,stampBox,cardArtBox,cardTextBox,stickerSheet,reviewStickerDot,STICKERS_PER_SHEET,STICKER_BGS}';
+  'wordUsable,picKey,artLen,wordArtWidth,drawWordArt,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,cheerFade,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel,NAMED_LINES,streakSlots,MEET_DUR,monsterMoves,MONSTER_MOVES,startAdvance,bossEnraged,fxSlots,masteryStamp,stampBox,cardArtBox,cardTextBox,stickerSheet,reviewStickerDot,STICKERS_PER_SHEET,STICKER_BGS,shieldSaves,runMaxHp,BASE_MAX_HP,GENTLE_MAX_HP,SHIELD_DUR,shieldLayout,viewScale,hudHeartsLayout,resumeFromRemedy,teacherListFit}';
 
 function load(opts){
   opts = opts || {};

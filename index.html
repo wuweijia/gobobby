@@ -2477,6 +2477,35 @@ const Pron = (() => {
   return { say, echo, seq, stop, slug, isBusy, prefetch, warmRing };
 })();
 
+// ===== 护盾与温柔模式（spec 2026-12-10 §P1-4）=====
+// 3–6 岁三次反击就整局重来：remedy 兜得住学习（回去补错词），兜不住情绪（三颗心全灭本身）。
+// 护盾把"差一点就没了"变成"我扛住了"——只在**最后一颗心**上挡一次，每局一面，不改变任何学习判定。
+// 判据、上限、演出几何都抽成纯函数：沙箱的 rectLog 只登记 fillRect，盾是 arc/stroke，
+// 不暴露就无从断言（P1-2 的印、P1-3 的贴纸格是同一条教训）。
+const BASE_MAX_HP = 3;
+const GENTLE_MAX_HP = 5;   // 教师面板「温柔模式」：只加血，不多给一面盾
+const SHIELD_DUR = 0.8;    // 演出时长：够看清"挡住了"，又短于反击余韵 0.9s，不会盖住下一题
+function runMaxHp(gentle){ return gentle ? GENTLE_MAX_HP : BASE_MAX_HP; }
+function shieldSaves(hp, left){ return left > 0 && hp === 1; }
+// 盾的椭圆骑在奥特曼胸口、朝怪兽一侧探出。硬约束是整块留在战斗带内：
+// 上不压 HUD 心带（血量必须一直读得到），下不压单词卡（单词永远是画面里最亮的一块）。
+function shieldLayout(s){
+  const u = L.ultra;
+  const spriteW = ULTRA_W * L.ultraS, spriteH = ULTRA_H * L.ultraS;
+  const rx = Math.max(16*s, spriteW * 0.62);
+  const ry = Math.max(16*s, spriteH * 0.30);
+  return { x: u.x + rx * 0.42, y: u.y - spriteH * 0.52, rx, ry };
+}
+// S 只在 resize 里赋值，EXPORTS 是加载期快照（拿到的恒为初始值），所以测试侧只能走这个函数口。
+function viewScale(){ return S; }
+// 教师面板词表的行高/行数：§P1-4 起底部块多了「开关折行」，行高会被压到词图都叠字。
+// 旧写法用 rowH 排版、却用 max(18, rowH) 估行数，两者不一致时行与行必然互压。
+// 地板取 22*s：够放 17*s 的单词 + 20*s 的词图，行数按同一个 rowH 反算，保证不越进底部按钮块。
+function teacherListFit(ph, s, entryCount, extraRows){
+  const rowH = Math.max(22*s, Math.min(40*s, (ph - 292*s - extraRows) / Math.max(1, entryCount)));
+  return { rowH, maxRows: Math.max(0, Math.floor((ph - 302*s - extraRows) / rowH)) };
+}
+
 const G = {
   state: 'title',
   t: 0,
@@ -2530,8 +2559,14 @@ const G = {
   chroma: 0,
   cooldown: 0,
   combo: 0,
-  hp: 3,
-  maxHp: 3,
+  hp: BASE_MAX_HP,
+  maxHp: BASE_MAX_HP,
+  // §P1-4：本局剩余护盾（startGame 发一面，挡下最后一击即归零）与演出 { t, line }。
+  // 都是纯表现字段：不参与答题判定，也不进 localStorage。
+  shieldLeft: 0,
+  shieldFx: null,
+  // 教师面板「温柔模式」的界面镜像，真源是 Store.settings.gentleOn（开局按它定 maxHp）。
+  gentleOn: false,
   hurtT: 0,
   counter: null,
   atkFlash: 0,
@@ -2601,6 +2636,8 @@ const G = {
 G.echoOn = Store.settings.echoOn !== false;
 G.soundOn = Store.settings.soundOn !== false;
 G.vibrateOn = Store.settings.vibrateOn !== false;
+// 温柔模式默认关（三颗心是产品默认难度），所以判据是 === true 而不是 !== false。
+G.gentleOn = Store.settings.gentleOn === true;
 
 function computeLayout(){
   LANDSCAPE = W >= H * 1.02;
@@ -2871,7 +2908,12 @@ function startGame(){
   G.zone = G.zoneTo = G.zoneFrom = (G.levelIdx || 0) % ZONES.length;
   G.clearRects = {};
   G.stats = {};
+  // §P1-4：血量上限在开局读档（中途翻开关不影响当前局），护盾每局发一面。
+  G.gentleOn = Store.settings.gentleOn === true;
+  G.maxHp = runMaxHp(G.gentleOn);
   G.hp = G.maxHp;
+  G.shieldLeft = 1;
+  G.shieldFx = null;
   G.hurtT = 0;
   G.counter = null;
   G.counterShownX = null;
@@ -3381,6 +3423,7 @@ function beginRemedy(){
 }
 
 function resumeFromRemedy(){
+  // §P1-4：补救后是同一局的再战，护盾刻意不回满 —— 否则"每局一面"变成"每次补救一面"，软化就成了无限兜底。
   G.hp = G.maxHp;
   G.hurtT = 0;
   Pron.stop();   // mini 用 cancel:false 排队逐词：中途 CONTINUE 必须掐掉余下的复习词，否则会盖在重战的读词上
@@ -3397,7 +3440,12 @@ function resumeFromRemedy(){
 }
 
 function restartGame(){
+  // §P1-4：再战是一局新的开始 —— 血上限重读档、护盾重发一面
+  G.gentleOn = Store.settings.gentleOn === true;
+  G.maxHp = runMaxHp(G.gentleOn);
   G.hp = G.maxHp;
+  G.shieldLeft = 1;
+  G.shieldFx = null;
   G.hurtT = 0;
   G.counter = null;
   G.counterShownX = null;
@@ -3686,6 +3734,29 @@ function monsterCounter(){
 
 function monsterCounterHit(){
   const m = G.monster;
+  // §P1-4 护盾：最后一颗心上的这一击被挡下 —— 不掉血、不喊疼、不进 hurt 姿势，只留 0.8s 演出。
+  // 素材全部复用（既有 unlock 音效 + praise('you-did-it') 的既有屏幕文字），零新音频、零新美术。
+  if (shieldSaves(G.hp, G.shieldLeft)){
+    G.shieldLeft = 0;
+    G.shieldFx = { t: 0, line: praise('you-did-it').text };
+    G.atkFlash = 1;
+    G.shakeMag = Math.max(G.shakeMag, 12 * S);   // 挡下是闷响，比挨打(26)轻一半：不给孩子"又挨了一下"的错觉
+    G.punchZoom = 0.014;
+    AudioFX.unlock();
+    const sb = shieldLayout(S);
+    for (let i=0;i<12;i++){
+      const a = rand(0, TAU), sp = rand(90, 260)*S*0.6;
+      G.particles.push({
+        kind: Math.random() < 0.5 ? 'spark' : 'star',
+        x: sb.x, y: sb.y, vx: Math.cos(a)*sp, vy: Math.sin(a)*sp - rand(30,120)*S,
+        g: rand(400,700)*S, life: rand(0.28,0.52), max: 0.52,
+        size: rand(5,10)*S, rot: rand(0,TAU), vr: rand(-6,6),
+        color: Math.random()<0.5 ? '#8ff0ff' : '#ffffff'
+      });
+    }
+    G.particles.push({ kind:'shock', x: sb.x, y: sb.y, life: 0.26, max: 0.26, r0: 8*S, r1: 120*S, color:'#7ce0ff' });
+    return;
+  }
   G.hp = Math.max(0, G.hp - 1);
   G.hurtT = 1;
   G.atkFlash = 1;
@@ -5395,6 +5466,56 @@ function drawCounterFx(){
   ctx.fillStyle = g2;
   ctx.beginPath(); ctx.arc(hitX, hitY, 70*S*burst, 0, TAU); ctx.fill();
 
+  ctx.restore();
+}
+
+// §P1-4 护盾演出：一层朝怪兽探出的青色盾（渐变盾面 + 六边形盾骨 + 既有星形内芯）加一句上屏表扬。
+// alpha 走「亮起→保持→淡出」，中间不留暗谷（幼儿频闪底线，与战斗氛围层同一条约束）；
+// 文字走 fitTextSize 的 12px 地板，撞地板仍超宽就整行不画（庆祝副行的既有规矩）。
+function drawShieldFx(){
+  const f = G.shieldFx;
+  if (!f) return;
+  const s = S;
+  const a = Math.min(clamp(f.t / 0.14, 0, 1), clamp((SHIELD_DUR - f.t) / 0.26, 0, 1));
+  if (a <= 0) return;
+  const b = shieldLayout(s);
+  ctx.save();
+  ctx.globalAlpha = a;
+  const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.rx);
+  g.addColorStop(0, 'rgba(190,245,255,0.55)');
+  g.addColorStop(0.62, 'rgba(120,215,255,0.30)');
+  g.addColorStop(1, 'rgba(120,215,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.ellipse(b.x, b.y, b.rx, b.ry, 0, 0, TAU); ctx.fill();
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++){
+    const ang = -Math.PI/2 + i * Math.PI/3;
+    const px = b.x + Math.cos(ang) * b.rx * 0.82;
+    const py = b.y + Math.sin(ang) * b.ry * 0.82;
+    if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+  }
+  ctx.closePath();
+  ctx.lineWidth = Math.max(2.5, 4*s); ctx.strokeStyle = '#bff2ff'; ctx.stroke();
+  ctx.lineWidth = Math.max(1.5, 2*s); ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  starPath(b.x, b.y, Math.max(6, b.rx*0.26), Math.max(3, b.rx*0.12));
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const ty = b.y - b.ry - 14*s;
+  const size = fitTextSize(f.line, W*0.72, Math.min(22*s, W*0.05), 800);
+  if (size){
+    ctx.font = `800 ${size}px ${FONT}`;
+    ctx.lineWidth = Math.max(3, size*0.16);
+    ctx.strokeStyle = 'rgba(20,50,90,0.7)';
+    ctx.strokeText(f.line, W/2, ty);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(f.line, W/2, ty);
+  }
   ctx.restore();
 }
 
@@ -7113,10 +7234,40 @@ function drawTeacher(){
 
   const entries = Object.values(G.stats).sort((a,b) => b.total - a.total);
   const listTop = py + 164*s;
-  // 底部现在占两行按钮（Reset all progress + 开关/Reset session），列表要给这一行让出高度，
-  // 否则最后一行词会和全量重置控件叠在一起
-  const rowH = Math.min(40*s, (ph - 292*s) / Math.max(1, entries.length));
-  const maxRows = Math.floor((ph - 302*s) / Math.max(18, rowH));
+  // §P1-4 开关排先按面板宽度折行（320 宽竖屏里「三枚开关 + Reset session」一排必然顶出面板，
+  // 被裁掉的开关等于没有开关），行数量出来之后底部块才知道要让给列表多少高度。
+  const btnY = py + ph - 46*s;
+  const btnGap = 10*s;
+  const rowStep = 44*s;
+  const rw = 146*s, rh = 34*s;
+  const rx = px + pw - rw - 26*s;
+  const toggles = [
+    { key:'echoOn', label:'Echo Word' },
+    { key:'soundOn', label:'Sound' },
+    // 温柔模式：给家长的第二档（maxHp 3 → 5），落盘、下一局生效，不放在孩子够得到的地方
+    { key:'gentleOn', label:'Gentle Mode' }
+  ];
+  // iOS Safari 不支持 navigator.vibrate，不能给一个永远无效开关
+  if (typeof navigator.vibrate === 'function') toggles.push({ key:'vibrateOn', label:'Vibration' });
+  ctx.font = `800 ${14*s}px ${FONT}`;
+  const tNat = toggles.map(t => ({ key: t.key, label: t.label,
+    w: Math.max(96*s, ctx.measureText('✓ ' + t.label).width + 30*s) }));
+  const tRows = [];
+  let tRow = [];
+  tNat.forEach((it) => {
+    // 第一行的右界要让开 Reset session，换行之后整排内宽都可用
+    const limit = tRows.length ? px + pw - 26*s : rx - btnGap;
+    const x = tRow.length ? tRow[tRow.length-1].end + btnGap : px + 26*s;
+    if (tRow.length && x + it.w > limit){ tRows.push(tRow); tRow = []; }
+    const xx = tRow.length ? tRow[tRow.length-1].end + btnGap : px + 26*s;
+    tRow.push({ tg: it, x: xx, end: xx + it.w });
+  });
+  if (tRow.length) tRows.push(tRow);
+  const extraRows = (tRows.length - 1) * rowStep;
+  // 底部占「开关若干行 + Reset session + Reset all progress」，列表必须让出这一整块
+  const listFit = teacherListFit(ph, s, entries.length, extraRows);
+  const rowH = listFit.rowH;
+  const maxRows = listFit.maxRows;
 
   if (!entries.length){
     ctx.font = `700 ${18*s}px ${FONT}`;
@@ -7149,40 +7300,29 @@ function drawTeacher(){
     ctx.fillText(`${e.ok}/${e.total}`, px + pw - 30*s, y);
   });
 
-  const btnY = py + ph - 46*s;
-  const toggles = [
-    { key:'echoOn', label:'Echo Word' },
-    { key:'soundOn', label:'Sound' }
-  ];
-  // iOS Safari 不支持 navigator.vibrate，不能给一个永远无效开关
-  if (typeof navigator.vibrate === 'function') toggles.push({ key:'vibrateOn', label:'Vibration' });
   ctx.textAlign = 'left';
   G.teacherRects.toggles = [];
-  const btnGap = 10*s;
-  let bxCursor = px + 26*s;
-  ctx.font = `800 ${14*s}px ${FONT}`;
-  toggles.forEach((tg) => {
-    const textW = ctx.measureText('✓ ' + tg.label).width;
-    const bw = Math.max(96*s, textW + 30*s), bh = 34*s;
-    const bx = bxCursor;
-    bxCursor += bw + btnGap;
-    const on = G[tg.key];
-    rr(bx, btnY - bh/2, bw, bh, bh/2);
-    ctx.fillStyle = on ? 'rgba(67,201,111,0.16)' : 'rgba(140,160,180,0.16)';
-    ctx.fill();
-    ctx.strokeStyle = on ? '#43c96f' : 'rgba(140,160,180,0.5)';
-    ctx.lineWidth = 2*s;
-    ctx.stroke();
-    ctx.font = `800 ${14*s}px ${FONT}`;
-    ctx.fillStyle = on ? '#2f9c55' : '#7d8fa3';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText((on ? '✓ ' : '') + tg.label, bx + bw/2, btnY);
-    G.teacherRects.toggles.push({ key: tg.key, x: bx, y: btnY - bh/2, w: bw, h: bh });
+  // 窄面板里第 4 枚开关折到上一行，字号保持 14*s 不缩——缩到 5px 家长就读不出了。
+  tRows.forEach((row, ri) => {
+    const by = btnY - ri*rowStep;
+    row.forEach((cell) => {
+      const bh = 34*s;
+      const on = G[cell.tg.key];
+      rr(cell.x, by - bh/2, cell.tg.w, bh, bh/2);
+      ctx.fillStyle = on ? 'rgba(67,201,111,0.16)' : 'rgba(140,160,180,0.16)';
+      ctx.fill();
+      ctx.strokeStyle = on ? '#43c96f' : 'rgba(140,160,180,0.5)';
+      ctx.lineWidth = 2*s;
+      ctx.stroke();
+      ctx.font = `800 ${14*s}px ${FONT}`;
+      ctx.fillStyle = on ? '#2f9c55' : '#7d8fa3';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText((on ? '✓ ' : '') + cell.tg.label, cell.x + cell.tg.w/2, by);
+      G.teacherRects.toggles.push({ key: cell.tg.key, x: cell.x, y: by - bh/2, w: cell.tg.w, h: bh });
+    });
   });
 
-  const rw = 146*s, rh = 34*s;
-  const rx = px + pw - rw - 26*s;
   rr(rx, btnY - rh/2, rw, rh, rh/2);
   ctx.fillStyle = 'rgba(255,140,120,0.14)';
   ctx.fill();
@@ -7202,7 +7342,7 @@ function drawTeacher(){
   const raH = 34*s;
   const raW = Math.min(186*s, Math.max(96*s, pw - 52*s));   // 极窄面板里不许把控件顶出屏外
   const raX = px + pw - raW - 26*s;
-  const raY = btnY - rh/2 - 12*s - raH;      // 紧贴在 Reset session 上方一行，两者矩形不重叠
+  const raY = btnY - rh/2 - 12*s - raH - extraRows;      // 紧贴在开关最高一行上方，两者矩形不重叠
   const armed = !!G.teacherResetArm;
   rr(raX, raY, raW, raH, raH/2);
   ctx.fillStyle = armed ? 'rgba(224,101,79,0.92)' : 'rgba(255,140,120,0.08)';
@@ -7371,6 +7511,12 @@ function update(dt, realDt){
     }
   }
 
+  // §P1-4 护盾演出推进：到 SHIELD_DUR 自清，盾与屏幕文字一起收，不留跨态残留
+  if (G.shieldFx){
+    G.shieldFx.t += realDt;
+    if (G.shieldFx.t >= SHIELD_DUR) G.shieldFx = null;
+  }
+
   G.hurtT = Math.max(0, G.hurtT - realDt * 1.6);
   G.atkFlash = Math.max(0, G.atkFlash - realDt * 3);
 
@@ -7529,6 +7675,7 @@ function render(){
     drawMonster();
     drawUltraman();
     if (G.state === 'counter') drawCounterFx();
+    if (G.shieldFx) drawShieldFx();
     drawStrike();
   }
   ctx.restore();

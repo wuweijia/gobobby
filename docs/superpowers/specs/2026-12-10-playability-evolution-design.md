@@ -216,6 +216,46 @@ recover 重读该词 → 下一词。一只怪兽 = 3 词(Boss 4 词),一关 = 3
   重进仍在;④ gameover 路径在护盾用尽后仍可达(不能把失败删掉)。
 - 成本:小-中。
 
+#### M4 落地记录(2026-12-11 · P1-4)
+
+- 实现:判据与几何全部抽成纯函数——`shieldSaves(hp, left)` / `runMaxHp(gentle)` / `shieldLayout(s)` +
+  常量 `BASE_MAX_HP = 3` / `GENTLE_MAX_HP = 5` / `SHIELD_DUR = 0.8`;`G` 新增三个纯表现字段
+  `shieldLeft / shieldFx / gentleOn`(不进 localStorage);发盾点只有 `startGame()` 与 `restartGame()` 两处,
+  触发点只有 `monsterCounterHit()` 开头一个分支,演出在 `update()` 里按 `realDt` 自清、在 `render()` 里
+  紧跟 `drawCounterFx()` 之后画(所以 counter 与回到 play 的那 0.2s 都看得见)。
+- **护盾只吃"最后一击"`(hp === 1)`**:提前挡(2 心就吃账)等于把三档难度压成一档,心带从此读不出真实余量;
+  `hp === 0` 不复活,`shieldLeft` 用后即归零,`resumeFromRemedy()` 刻意**不回盾**——否则"每局一面"退化成
+  "每次补救一面",软化就变成了无限兜底,remedy 的学习闭环也就被绕过了。
+- **挡下的一拍零新增音频**:复用 `AudioFX.unlock()` 与 `praise('you-did-it').text` 上屏,不喊 `Ouch!`、
+  不进 hurt 姿势、不请求朗读(用例 5 钉住 `speechLog` 不增长)。理由同 P0-3/P1-2:素材是这套游戏唯一的
+  稀缺资源,而"挡下"本来就不该有挨打的听感。震幅取 12*S(挨打是 26*S),让"闷响"和"被打中"分得开。
+- **温柔模式真源是 `Store.settings.gentleOn`,只在开局读档**:中途翻开关不影响当前局(否则孩子正打着
+  血条突然变长,HUD 与心数对不上)。判据用 `=== true` 而非 `!== false`——三颗心是产品默认难度,
+  档里没有这个键时必须关。它只把 `maxHp` 抬到 5,**不给第二面盾**:`shieldLeft` 恒 1,失败软化不叠加。
+- **钩子④改写**:实施中发现 `beginGameOver()` 全文件从未被调用(只有它内部自己写 `G.state = 'gameover'`),
+  即 gameover 目前不可达,真正的失败路径是 `beginRemedy()`。所以这条断言落在"血尽仍进 remedy"上,
+  而不是去新造一条 gameover 路径——护盾不许把失败删掉,这一语义在 remedy 上同样成立。
+- **教师面板第 4 枚开关的排布裁定:折行,不等比缩字号**。320×568 实测"三枚开关 + Reset session"一排的
+  自然宽度是面板内宽的 2.1 倍,等比缩只能缩到 k≈0.29(字号 4–5.6 px),家长读不出开关名等于没有开关。
+  改为先量后画:第一行右界让开 Reset session,后续行整排内宽可用,行距 44*s 向上堆;字号恒 14*s。
+  连带把 `teacherListFit(ph, s, entryCount, extraRows)` 抽成纯函数——旧写法用 `rowH` 排版、却用
+  `max(18, rowH)` 估行数,两者不一致时行会互压(折行吃掉 61.6 px 后实测行高跌到 9 px,词图叠字),
+  现在行高地板 22*s、行数按同一个 rowH 反算,320×568 下列出 7 行且与底部块零交叠。
+- 测试:`tests/shield.test.js` 7 条(判据本身、三心局四连错全周期、每局一面盾的三处发/不发、温柔模式落盘与
+  重启仍在、演出到期与零朗读、列表让高地板、六视口几何),`node tests/run.js` **221 passed / 0 failed**。
+  夹具两处坑记在这里:反击总时长 1.48s > 演出 0.8s,所以"命中那一帧"必须单独取样(`stopAtHit`),
+  否则永远读不到 `shieldFx`;答错的卡会一路灰到本题结束,每拍之间要把 `o.state` 复位。
+- 真浏览器(file:// 强刷)实测:`gentleOn` 打开后 `startSelectedLevel` → `maxHp = hp = 5`,心带实采样
+  5 枚全红(255,77,109)、`hpRight 271.7 ≤ readX 545.2`,星条起点仍在其右;护盾在 618×738 与 320×568
+  两档裁图都可见(青色六边形盾骨 + 白星内芯 + `Bobby did it!`),触发当帧心带读数 `[1,0,0]` 且
+  `hp` 保持 1、`shieldLeft` 1→0,跑满 0.8s 后同位置像素回到背景值 (233,240,248)、文字不再上屏;
+  教师面板在 320×568 / 360×691 / 618×738 / 1280×800 四档下开关与两个 Reset 按钮**全部落在面板内、零交叠**;
+  console **0 error / 0 warn**。
+- 边界:沙箱 `rectLog` 只登记 `fillRect`,盾面是 `ellipse()`+`stroke()`、HUD 心是 `bezierCurveTo()`——
+  两条通道都看不见,所以"挡得漂亮不漂亮""五颗心会不会显得太挤"这类只能真机验收。
+  另记一条既有缺陷(非本次引入,未改):320 宽竖屏下教师面板的 Level 胶囊行第 4 枚起越出面板右缘
+  (实测 right 311 > panelRight 298),属面板早于折行就有的横向溢出。
+
 ### P2-1 zone 扩到 5 套
 
 - 机制:`ZONES` 现 3 套循环 7 关。加「樱花坡」「沙丘」两套(明亮系,不做夜景——暗场景对 3–6 岁
