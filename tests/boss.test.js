@@ -76,14 +76,18 @@ module.exports = {
       assert.strictEqual(m.words.length, 4, 'Boss 吃 4 个词（brief 的 take=4 逐字采用）');
       assert.strictEqual(m.hp, 4);
       assert.strictEqual(m.scale, 1.25);
-      assert.strictEqual(m.type, X.LEVEL_MONSTERS[0 % X.LEVEL_MONSTERS.length],
-        '造型仍按 levelIdx % LEVEL_MONSTERS.length（brief 的 造型映射无需改动）');
+      // 造型改为按回合轮换（spec 2026-12-10 §P0-3）：一关三只不同轮廓，换怪不再是换皮。
+      // levelIdx 0 / roundNo 3 → seq = 0*3+2 = 2 → tentacle。
+      assert.strictEqual(m.type, X.LEVEL_MONSTERS[2],
+        'levelIdx 0 的第 3 只须是轮换表里的第 3 个造型');
       // 第 1、2 只原样：3 词 3 血、scale 1、无 boss 标记
       for (const no of [1, 2]){
         X.G.roundNo = no; X.G.levelWords = []; X.G.levelPals = []; X.G.lastWords = []; X.G.lastWordsRef = [];
         X.startRound();
         assert.strictEqual(X.G.monster.boss, false, '第 ' + no + ' 只不是 Boss');
         assert.deepStrictEqual([X.G.monster.hp, X.G.monster.words.length, X.G.monster.scale], [3, 3, 1]);
+        assert.strictEqual(X.G.monster.type, X.LEVEL_MONSTERS[no - 1],
+          '同一关的三只造型必须互不相同（轮换，不是按关卡固定）');
       }
       // roundNo 越界（脏值）仍按 Boss 处理：>= 判定而不是 ===
       X.G.roundNo = 4; X.G.levelPals = []; X.G.lastWords = [];

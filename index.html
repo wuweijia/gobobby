@@ -1499,6 +1499,14 @@ const MON_W = 56, MON_H = 38;
 // 每关一只专属怪兽，造型必须一眼是"外星生物"而不是动物
 const LEVEL_MONSTERS = ['cyclops', 'trieye', 'tentacle', 'winged', 'maw', 'fuzz', 'kaiju'];
 
+// 造型按「全局回合序号」轮换，而不是按关卡：旧写法一关 3 只同造型只换配色，
+// 换怪＝换皮，§P0-3 的招式表和同节的剪影预告都失去悬念（三只轮廓一模一样）。
+// 7 造型 × 每关 3 只，7 关正好走完 3 轮且关内不重复（21 % 7 每关跨一个完整周期）。
+function monsterTypeForRound(levelIdx, roundNo){
+  const seq = (levelIdx | 0) * MONSTERS_PER_LEVEL + ((roundNo | 0) - 1);
+  return LEVEL_MONSTERS[((seq % LEVEL_MONSTERS.length) + LEVEL_MONSTERS.length) % LEVEL_MONSTERS.length];
+}
+
 // 反击张嘴的位置：[x, y, 宽, 高度倍数, 颜色]，精灵坐标
 const MONSTER_MOUTH = {
   cyclops:  [13, 23.5, 5.5, 1],
@@ -1509,6 +1517,26 @@ const MONSTER_MOUTH = {
   fuzz:     [14, 23.5, 6, 1],
   kaiju:    [6, 19.8, 5, 1]
 };
+
+// 造型即性格（spec 2026-12-10 §P0-3）：每种造型一条受击反应 + 一条待机动作。
+// 写成数据表而不是 drawMonster 里的 if 链，是为了 ① 新增造型只加一行、② 测试能穷举七种造型
+// 各自命中自己的表项（撞车或漏一种当场红）。标签全部落在 transform（位移/旋转/缩放/抖动）和
+// 已有的嘴部矩形上：零新美术、零新音频、零数值改动（伤害仍恒 1，hp=词数的契约不动）。
+const MONSTER_MOVES = {
+  cyclops:  { hit: 'recoil', idle: 'sway' },      // 独眼：挨打向后仰，平时左右轻摆
+  trieye:   { hit: 'lunge',  idle: 'nod' },       // 三眼：挨打往前顶，平时点头
+  tentacle: { hit: 'shrink', idle: 'undulate' },  // 触手：挨打整只缩一下，平时大幅起伏
+  winged:   { hit: 'flap',   idle: 'hover' },     // 飞翼：挨打扇翅上浮，平时悬得更高
+  maw:      { hit: 'gape',   idle: 'breath' },    // 巨口：挨打张嘴（复用反击的嘴部矩形），平时深呼吸
+  fuzz:     { hit: 'shake',  idle: 'tremble' },   // 绒毛：挨打抖毛，平时轻颤
+  kaiju:    { hit: 'roar',   idle: 'stomp' },     // 巨兽：挨打仰天吼，平时踏步下沉
+};
+const MONSTER_MOVE_FALLBACK = MONSTER_MOVES.cyclops;
+const MOVE_DUR = 0.3;
+function monsterMoves(type){
+  // 旧存档/脏 type 兜底：drawMonster 直接读 .hit，返回 undefined 就是整只怪兽画不出来
+  return MONSTER_MOVES[type] || MONSTER_MOVE_FALLBACK;
+}
 
 function monsterParts(type, frame){
   const P=[]; const bob = frame===1 ? -0.9 : 0;
@@ -1707,7 +1735,6 @@ function monsterSprite(type, palIdx, frame){
   };
   return bakeSprite('mon:'+type+':'+palIdx+':'+frame, MON_W, MON_H, monsterParts(type, frame), ramps, {outline:'#10171f'});
 }
-
 
 const PALETTES = [
   { body:'#8f6fd6', dark:'#5f43a8', light:'#b79cf0', belly:'#e3d6ff' },
@@ -2833,7 +2860,7 @@ function startRound(){
   // 窗口（impact 与 restartGame/exitToSelect 都会清），但 startRound 是每只怪兽的兜底
   // 复位点，这里补一刀把整类 bug 关死：庆祝/结算旁路若跳过 impact，旧 strike 会带进新回合。
   G.strike = null;
-  // 同一关的 3 只是同一种造型，配色必须互不相同，否则三只看起来一样。
+  // 造型已按回合轮换（monsterTypeForRound），但配色仍须互不相同：相邻两只撞色会让人以为还是同一只。
   // 取色池 = 跨局解锁池（RULING T9-1b）：基础 0/1/2 恒可用来保证 3 只互异无需回填；
   // freePals 穷尽时的兜底也只能在池内随机——旧写法 randi(0, PALETTES.length-1) 会漏出锁定配色。
   const usedPals = (G.levelPals || []).map(p => p.palIdx);
@@ -2846,9 +2873,11 @@ function startRound(){
     // 池子挤不出第 4 词（小池关卡/包含关系去重）时若仍写死 4，就是杀不死的软锁 Boss。
     words, idx: 0, hp: Math.min(take, words.length), boss,
     pal, palIdx, phase: rand(0,TAU),
-    type: LEVEL_MONSTERS[(G.levelIdx || 0) % LEVEL_MONSTERS.length],
+    type: monsterTypeForRound(G.levelIdx, G.roundNo),
     x: W + 240, y: L.monsterHome.y,
     enterT: 0, squash: 0, knock: 0, flash: 0, white: 0, inflate: 1,
+    // 受击招式（spec 2026-12-10 §P0-3）：impact 按 monsterMoves(type).hit 写入，update 到点归 null
+    move: null,
     tilt: 0, dodgeT: 0, blink: 0, blinkT: rand(1.5,4), scale: boss ? 1.25 : 1, hidden: false
   };
   if (G.levelPals.length < MONSTERS_PER_LEVEL) G.levelPals.push({ type: G.monster.type, palIdx });
@@ -3040,6 +3069,9 @@ function impact(){
   m.squash = kind === 'kick' ? 1.45 : 1.25;
   m.knock = kind === 'kick' ? 1.9 : 1.35;
   m.flash = 1;
+  // 招式表（§P0-3）：受击反应跟着造型走。纯表现——放在伤害计算之前但只读 m.type，
+  // 不碰 hp，"答对一次 = 一点血 = 一个词"的契约由下面的 dmg 单独负责。
+  m.move = { kind: monsterMoves(m.type).hit, t: 0 };
   // 伤害由内核决定（roundResult 写 round.lastDamage）：一次答对 = 一个词 = 一点血。
   // 兜底 ||1 保住"没有内核结论时仍是一点伤害"的旧语义，绝不允许 0 伤害的哑炮。
   const dmg = (G.round && G.round.lastDamage) || 1;
@@ -3390,11 +3422,14 @@ function cheerReplay(c, wordObj){
 
 // 前进过渡：世界横卷、区域换色，奥特曼跑向下一个区域；跑完下一只怪兽才走进来
 const ADVANCE_DUR = 1.25;
+// 剪影预告的时长：过场最后 0.6s 亮出下一只的轮廓（§P0-3）。再长就变成"提前看到正主"，
+// 到达下一块场地时的"哇"就没了；再短，3–6 岁来不及把轮廓和跑过去的动作对上。
+const PREVIEW_DUR = 0.6;
 function startAdvance(){
   Pron.stop();               // 跳过/超时进入下一场时，先把还没播完的复习词掐掉
   nextRound();
   G.state = 'advance';
-  G.adv = { t: 0 };
+  G.adv = { t: 0, previewed: false };
   G.zoneFrom = G.zone;
   G.zone = (G.zone + 1) % ZONES.length;
   G.zoneTo = G.zone;
@@ -4132,15 +4167,41 @@ function drawMonster(){
   if (!m) return;
   const r = L.monsterR;
   const t = G.t;
+  const mv = monsterMoves(m.type);
+  const rs = r / 100;                      // 统一缩放到当前布局，招式幅度不随屏幕尺寸失控
+  // 受击包络：0→1→0 的单峰，两端归零所以既不会起步突跳也不会收尾闪烁（幼儿频闪底线）
+  const hitK = m.move ? Math.sin(clamp(m.move.t / MOVE_DUR, 0, 1) * Math.PI) : 0;
+  // 待机节拍：按造型给"呼吸之外"的第二层动效
+  let idleBob = 0, idleLift = 0, idleTilt = 0, idleScale = 1, idleJitter = 0;
+  switch (mv.idle){
+    case 'sway':     idleTilt = Math.sin(t*0.9 + m.phase) * 0.030; break;
+    case 'nod':      idleBob = Math.sin(t*2.5 + m.phase) * 1.7 * rs; break;
+    case 'undulate': idleBob = Math.sin(t*1.2 + m.phase) * 4.2 * rs; break;
+    case 'hover':    idleLift = -(4.5 + Math.sin(t*2.2 + m.phase) * 2.6) * rs; break;
+    case 'breath':   idleScale = 1 + Math.sin(t*1.1 + m.phase) * 0.026; break;
+    case 'tremble':  idleJitter = Math.sin(t*23 + m.phase) * 0.9 * rs; break;
+    case 'stomp':    idleBob = Math.abs(Math.sin(t*1.0 + m.phase)) * 3.0 * rs; break;
+  }
+  // 受击招式：位移/仰角/形变各占一路，七种造型互不重复（tests/moves.test.js 钉住标签唯一性）
+  let hitDx = 0, hitTilt = 0, hitScale = 1, hitLift = 0;
+  switch (m.move ? m.move.kind : null){
+    case 'recoil': hitDx = hitK * 26 * rs;          hitTilt = hitK * 0.20; break;
+    case 'lunge':  hitDx = -hitK * 22 * rs;         hitScale = 1 + hitK * 0.06; break;
+    case 'shrink': hitScale = 1 - hitK * 0.17;      break;
+    case 'flap':   hitLift = -hitK * 22 * rs;       hitTilt = -hitK * 0.10; break;
+    case 'gape':   hitScale = 1 + hitK * 0.05;      hitLift = -hitK * 4 * rs; break;
+    case 'shake':  hitDx = Math.sin((m.move ? m.move.t : 0) * 70) * hitK * 7 * rs; break;
+    case 'roar':   hitTilt = -hitK * 0.22;          hitScale = 1 + hitK * 0.10; break;
+  }
 
   // 站立在地面：脚底对齐 L.groundY
   const dodge = m.dodgeT > 0 ? Math.sin(clamp(m.dodgeT/0.42,0,1) * Math.PI) * 34 * (r/100) : 0;
   const knockBack = (m.knock || 0) * 40 * (r/100);
-  const bob = Math.sin(t*1.8 + m.phase) * 2.2 * (r/100);   // 呼吸起伏，极小
+  const bob = Math.sin(t*1.8 + m.phase) * 2.2 * rs + idleBob;   // 呼吸起伏，极小
   const countering = G.state === 'counter' && G.counter;
   const attackShift = countering
     ? (G.counterShownX != null ? G.counterShownX - m.x : 0) : 0;
-  const x = m.x + dodge + knockBack + attackShift;
+  const x = m.x + dodge + knockBack + attackShift + idleJitter + hitDx;
   const footY = L.monsterFoot;
 
   // 地面阴影（固定在地面，随身体横向移动）——Task 11：Boss 的影子跟体型同倍加宽，
@@ -4167,9 +4228,9 @@ function drawMonster(){
 
   ctx.save();
   // 以脚底为锚点向上绘制，受击时向后仰
-  ctx.translate(x, footY + bob);
-  ctx.rotate((m.tilt || 0) + (m.knock || 0) * 0.10);
-  ctx.scale(sc * wob, sc / wob);
+  ctx.translate(x, footY + bob + idleLift + hitLift);
+  ctx.rotate((m.tilt || 0) + (m.knock || 0) * 0.10 + idleTilt + hitTilt);
+  ctx.scale(sc * wob * idleScale * hitScale, sc / wob * idleScale * hitScale);
   ctx.translate(0, -(m.squash || 0) * 8 * (r/100));
 
   const originX = -spriteW / 2;
@@ -4183,11 +4244,12 @@ function drawMonster(){
   ctx.globalAlpha = 1;
   ctx.imageSmoothingEnabled = true;
 
-  // 张嘴（怪兽反击扑咬时）
-  const talking = G.state === 'counter' && G.counter;
+  // 张嘴（怪兽反击扑咬时 + maw 的 gape 受击招式，两者共用同一条嘴部矩形）
+  const talking = (G.state === 'counter' && G.counter) || (m.move && m.move.kind === 'gape');
   if (talking){
     const mo = MONSTER_MOUTH[m.type] || [5, 14, 4.6, 1];
-    const roar = Math.sin(G.t*26)*0.5 + 0.5;
+    const roar = m.move && m.move.kind === 'gape'
+      ? hitK : Math.sin(G.t*26)*0.5 + 0.5;
     ctx.fillStyle = mo[4] || '#5d2230';
     ctx.fillRect(
       originX + mo[0]*pxSize,
@@ -5630,13 +5692,18 @@ function drawLevelSelect(){
   ctx.textBaseline = 'alphabetic';
 }
 
-// 收集册灰剪影（Task 9）：同一套 monsterParts、整只走一条灰阶 ramp 烘焙。
+// 剪影精灵：同一套 monsterParts，但所有材质压成同一条 ramp，拿到的只有轮廓。
 // 刻意不用 ctx.filter = 'grayscale()'——老 Safari/iPad webkit 不支持，剪影会直接变彩色泄底。
-function monsterSilhouette(type){
-  const grey = ramp4('#9db1c8');
+// 两种色调、两个用途：灰调 = 收集册的「还没抓到」（Task 9），暗蓝调 = advance 过场的
+// 「下一只的影子」（spec 2026-12-10 §P0-3）。色调并进缓存键，所以同一造型各烤一次。
+const MONSTER_SIL_DARK = ['#0a1120','#0e1728','#132038','#1a2b4a'];
+function monsterSilhouette(type, dark){
+  const parts = monsterParts(type, 0);
+  const tone = dark ? MONSTER_SIL_DARK : ramp4('#9db1c8');
   const ramps = {};
-  for (const k of ['body','leg','dark','belly','spot','claw','horn','fang','eye','eye2','glow','pupil','mouth']) ramps[k] = grey;
-  return bakeSprite('sil:'+type, MON_W, MON_H, monsterParts(type, 0), ramps, { outline:'#6d8199' });
+  for (const p of parts) ramps[p.mat] = tone;
+  return bakeSprite((dark ? 'silD:' : 'sil:') + type, MON_W, MON_H, parts, ramps,
+                    { outline: dark ? '#060b14' : '#6d8199' });
 }
 
 // 解锁物缩略图（结算页星条用）：pal → 色板圆，dex → 该页第一只造型。
@@ -6094,6 +6161,35 @@ function drawAdvance(){
     ctx.beginPath(); ctx.arc(ux - (20 + i*10)*s - k*30*s, uy - 4*s - k*10*s, (5-i)*s*(1+k), 0, TAU); ctx.fill();
   }
   ctx.restore();
+
+  // 下一只的剪影预告（spec 2026-12-10 §P0-3）：过场最后 0.6s 在前路亮一团轮廓，
+  // 让"跑过去"有目标、"换造型"有悬念。只给轮廓不给配色与招式，孩子到场上才认得出是谁。
+  const prevT = a.t - (ADVANCE_DUR - PREVIEW_DUR);
+  // 点击跳过会把 a.t 直接推到 ADVANCE_DUR：那时过场只剩"落到下一块场地"，
+  // 再亮一帧满 alpha 的剪影就是啪一下的闪烁，所以只在实际还在跑的窗口里预告。
+  if (prevT >= 0 && a.t < ADVANCE_DUR - 1e-6){
+    const nm = G.monster;                       // startAdvance 已 nextRound，这就是下一只
+    const type = nm ? nm.type : monsterTypeForRound(G.levelIdx, G.roundNo);
+    const fade = easeInOut(clamp(prevT / PREVIEW_DUR, 0, 1));
+    let sw = L.monsterR * 0.82 * 2.05;
+    let sh = sw * (MON_H / MON_W);
+    const foot = Math.min(L.monsterFoot, L.optTop - 4*s);
+    if (foot - sh < L.battleTop + 2*s) { sh = Math.max(10, foot - L.battleTop - 2*s); sw = sh * (MON_W / MON_H); }
+    const sx = clamp(L.monsterHome.x, sw/2 + 6, W - sw/2 - 6) - sw/2;
+    const sy = foot - sh;
+    L.advSil = { x: sx, y: sy, w: sw, h: sh, type };
+    if (!a.previewed){ a.previewed = true; AudioFX.growl(); }
+    ctx.save();
+    const halo = ctx.createRadialGradient(sx + sw/2, sy + sh*0.55, 0, sx + sw/2, sy + sh*0.55, sw*0.72);
+    halo.addColorStop(0, 'rgba(255,214,120,' + (0.30 * fade) + ')');
+    halo.addColorStop(1, 'rgba(255,214,120,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.arc(sx + sw/2, sy + sh*0.55, sw*0.72, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 0.42 + 0.30 * fade;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(monsterSilhouette(type, true).canvas, Math.round(sx), Math.round(sy), Math.round(sw), Math.round(sh));
+    ctx.restore();
+  }
 
   const alpha = Math.min(clamp(a.t/0.16, 0, 1), clamp((ADVANCE_DUR - a.t)/0.22, 0, 1));
   ctx.save();
@@ -6841,6 +6937,11 @@ function update(dt, realDt){
     m.flash = Math.max(0, m.flash - realDt*4.5);
     m.tilt += (0 - m.tilt) * Math.min(1, realDt*7);
     if (m.dodgeT > 0) m.dodgeT = Math.max(0, m.dodgeT - realDt);
+    // 受击招式到点收场：不归 null 就等于给怪兽焊死一个挨打姿势（§P0-3 的"不留永久姿态"）
+    if (m.move){
+      m.move.t += realDt;
+      if (m.move.t >= MOVE_DUR) m.move = null;
+    }
   }
 
   for (const o of G.options){
@@ -7101,6 +7202,7 @@ function render(){
   // 收集册浮层（Task 9）：盖在选关页之上、chrome 之下（齿轮仍可见）
   if (G.state === 'select' && G.collection) drawCollection();
   if (G.state === 'cheer') drawCheer();
+  L.advSil = null;
   if (G.state === 'advance') drawAdvance();
   if (G.state === 'clear') drawClear();
   if (G.state === 'remedy') drawRemedy();
