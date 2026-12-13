@@ -928,6 +928,168 @@ const BANK = {
   ],
 };
 
+// ── 中文释义：只给陪玩的大人看（图片有歧义时消歧、生词认义）──────────────────
+// 按「组 → 词面 → 释义」两级存，不按词面单键：同一词面在不同组里指的是不同东西
+// （insects 的 fly 是苍蝇、actions 的 fly 是飞；shapes 的 heart 是爱心、body 的 heart 是心脏）。
+// 释义只影响画面文字，不参与判题、发音与 SRS。缺词/多写由 tests/zh.test.js 双向判红。
+const ZH = {
+  pets: { dog:'狗', cat:'猫', rabbit:'兔子', hamster:'仓鼠', turtle:'乌龟', puppy:'小狗',
+    kitten:'小猫', mouse:'老鼠', pony:'小马', goldfish:'金鱼' },
+  farm: { cow:'奶牛', pig:'猪', sheep:'绵羊', horse:'马', duck:'鸭子', chicken:'鸡', goat:'山羊',
+    donkey:'驴', rooster:'公鸡', chick:'小鸡' },
+  wild: { lion:'狮子', tiger:'老虎', elephant:'大象', monkey:'猴子', bear:'熊', fox:'狐狸',
+    wolf:'狼', zebra:'斑马', giraffe:'长颈鹿', deer:'鹿', kangaroo:'袋鼠', panda:'熊猫',
+    koala:'考拉', camel:'骆驼', hippo:'河马', rhino:'犀牛', crocodile:'鳄鱼', snake:'蛇',
+    squirrel:'松鼠', hedgehog:'刺猬', bat:'蝙蝠', otter:'水獭', sloth:'树懒', skunk:'臭鼬',
+    badger:'獾', llama:'羊驼', bison:'野牛', moose:'麋鹿' },
+  sea: { fish:'鱼', whale:'鲸鱼', dolphin:'海豚', shark:'鲨鱼', octopus:'章鱼', crab:'螃蟹',
+    squid:'乌贼', seal:'海豹', jellyfish:'水母', shrimp:'虾', coral:'珊瑚', shell:'贝壳',
+    lobster:'龙虾', oyster:'牡蛎', pufferfish:'河豚', anchor:'船锚' },
+  birds: { bird:'鸟', owl:'猫头鹰', eagle:'老鹰', penguin:'企鹅', swan:'天鹅', peacock:'孔雀',
+    flamingo:'火烈鸟', parrot:'鹦鹉', dove:'鸽子', turkey:'火鸡' },
+  insects: { bee:'蜜蜂', butterfly:'蝴蝶', ant:'蚂蚁', ladybug:'瓢虫', spider:'蜘蛛', snail:'蜗牛',
+    worm:'蚯蚓', mosquito:'蚊子', cricket:'蟋蟀', beetle:'甲虫', fly:'苍蝇', caterpillar:'毛毛虫',
+    scorpion:'蝎子', cockroach:'蟑螂' },
+  fruit: { apple:'苹果', banana:'香蕉', orange:'橘子', grape:'葡萄', strawberry:'草莓',
+    watermelon:'西瓜', peach:'桃子', pear:'梨', cherry:'樱桃', lemon:'柠檬', mango:'芒果',
+    pineapple:'菠萝', kiwi:'猕猴桃', coconut:'椰子', blueberry:'蓝莓', melon:'甜瓜', olive:'橄榄' },
+  veg: { carrot:'胡萝卜', potato:'土豆', tomato:'西红柿', onion:'洋葱', corn:'玉米',
+    broccoli:'西兰花', mushroom:'蘑菇', pumpkin:'南瓜', pepper:'甜椒', cucumber:'黄瓜',
+    cabbage:'卷心菜', peanut:'花生', garlic:'大蒜', avocado:'牛油果', bean:'豆子', pea:'豌豆',
+    radish:'萝卜', celery:'芹菜', lettuce:'生菜', ginger:'姜', chili:'辣椒', 'sweet potato':'红薯' },
+  food: { bread:'面包', cake:'蛋糕', cookie:'饼干', cheese:'奶酪', egg:'鸡蛋', rice:'米饭',
+    noodle:'面条', pizza:'披萨', burger:'汉堡', sandwich:'三明治', soup:'汤', salad:'沙拉',
+    meat:'肉', hotdog:'热狗', fries:'薯条', pancake:'松饼', toast:'吐司', donut:'甜甜圈',
+    pie:'派', candy:'糖果', chocolate:'巧克力', popcorn:'爆米花', icecream:'冰淇淋',
+    lollipop:'棒棒糖', honey:'蜂蜜', butter:'黄油', salt:'盐', flour:'面粉', cereal:'麦片',
+    yogurt:'酸奶', jam:'果酱' },
+  drink: { milk:'牛奶', water:'水', juice:'果汁', tea:'茶', coffee:'咖啡', lemonade:'柠檬水',
+    cocoa:'热可可', smoothie:'冰沙', soda:'汽水' },
+  colors: { red:'红色', blue:'蓝色', green:'绿色', yellow:'黄色', pink:'粉色', black:'黑色',
+    white:'白色', purple:'紫色', brown:'棕色', grey:'灰色', 'orange color':'橙色', silver:'银色',
+    gold:'金色', beige:'米色', navy:'藏青色' },
+  shapes: { triangle:'三角形', star:'星星', diamond:'菱形', arrow:'箭头', cross:'十字形',
+    circle:'圆形', square:'正方形', heart:'爱心' },
+  body: { eye:'眼睛', ear:'耳朵', nose:'鼻子', mouth:'嘴巴', hand:'手', foot:'脚', leg:'腿',
+    arm:'手臂', hair:'头发', tooth:'牙齿', tongue:'舌头', finger:'手指', brain:'大脑',
+    bone:'骨头', heart:'心脏', thumb:'大拇指', nail:'指甲', footprint:'脚印', head:'头',
+    neck:'脖子', shoulder:'肩膀', knee:'膝盖', elbow:'手肘', chest:'胸口', stomach:'肚子',
+    skin:'皮肤', blood:'血', tear:'眼泪', lip:'嘴唇', eyebrow:'眉毛', beard:'胡子',
+    'nail polish':'指甲油' },
+  family: { mother:'妈妈', father:'爸爸', baby:'婴儿', boy:'男孩', girl:'女孩', grandma:'奶奶',
+    grandpa:'爷爷', family:'一家人', twins:'双胞胎', brother:'兄弟', sister:'姐妹', uncle:'叔叔',
+    aunt:'阿姨', cousin:'表哥表姐', son:'儿子', daughter:'女儿', parents:'父母', friend:'朋友',
+    neighbor:'邻居' },
+  jobs: { doctor:'医生', teacher:'老师', police:'警察', firefighter:'消防员', farmer:'农民',
+    chef:'厨师', singer:'歌手', pilot:'飞行员', astronaut:'宇航员', artist:'画家', judge:'法官',
+    clown:'小丑', nurse:'护士', dentist:'牙医', vet:'兽医', driver:'司机', builder:'建筑工人',
+    scientist:'科学家', writer:'作家', baker:'面包师', barber:'理发师', guard:'卫兵',
+    sailor:'水手', magician:'魔术师' },
+  clothes: { hat:'礼帽', shirt:'衬衫', dress:'连衣裙', pants:'长裤', shoes:'鞋子', socks:'袜子',
+    coat:'外套', scarf:'围巾', gloves:'手套', glasses:'眼镜', watch:'手表', cap:'棒球帽',
+    boots:'靴子', umbrella:'雨伞', shorts:'短裤', skirt:'短裙', jacket:'夹克', tie:'领带',
+    belt:'腰带', ring:'戒指', necklace:'项链', earring:'耳环', crown:'王冠', helmet:'头盔',
+    apron:'围裙', pocket:'口袋' },
+  toys: { ball:'球', doll:'娃娃', kite:'风筝', balloon:'气球', blocks:'积木', teddy:'泰迪熊',
+    puzzle:'拼图', robot:'机器人', game:'游戏机', yoyo:'溜溜球', drum:'小鼓', guitar:'吉他',
+    'toy car':'玩具汽车', 'toy train':'玩具火车', 'toy plane':'玩具飞机', dice:'骰子', cards:'扑克牌',
+    chess:'国际象棋', bucket:'小水桶', slide:'滑梯' },
+  vehicles: { car:'小汽车', bus:'公交车', truck:'卡车', bike:'自行车', train:'火车', plane:'飞机',
+    boat:'小船', ship:'大轮船', helicopter:'直升机', rocket:'火箭', taxi:'出租车',
+    tractor:'拖拉机', ambulance:'救护车', firetruck:'消防车', scooter:'滑板车', van:'面包车',
+    jeep:'吉普车', ferry:'渡船', canoe:'独木舟', subway:'地铁', tram:'有轨电车', sled:'雪橇',
+    skateboard:'滑板', 'hot air balloon':'热气球', 'bull cart':'牛车' },
+  nature: { sun:'太阳', moon:'月亮', cloud:'云朵', rain:'雨', tree:'大树', flower:'花朵',
+    leaf:'叶子', grass:'小草', mountain:'高山', forest:'森林', rainbow:'彩虹', rock:'石头',
+    beach:'海滩', island:'小岛', desert:'沙漠', volcano:'火山', cactus:'仙人掌', palm:'棕榈树',
+    sky:'天空', 'shooting star':'流星', river:'河流', lake:'湖泊', wave:'海浪', sand:'沙子',
+    cave:'山洞', field:'田野', garden:'花园', pond:'池塘', bush:'灌木', branch:'树枝',
+    seed:'种子', root:'树根', vine:'藤蔓', cliff:'悬崖' },
+  weather: { sunny:'晴天', rainy:'雨天', cloudy:'阴天', windy:'刮风', snowy:'下雪',
+    storm:'暴风雨', fog:'大雾', ice:'冰块', wind:'风', thunder:'打雷', lightning:'闪电',
+    snowman:'雪人', snowflake:'雪花', dew:'露珠', frost:'白霜', heat:'炎热' },
+  actions: { run:'跑步', jump:'跳跃', walk:'走路', sit:'坐下', stand:'站好', sleep:'睡觉',
+    eat:'吃东西', drink:'喝水', swim:'游泳', fly:'飞', sing:'唱歌', dance:'跳舞', read:'看书',
+    write:'写字', draw:'画画', play:'玩耍', clap:'拍手', 'wave hello':'挥手', hug:'拥抱',
+    kiss:'亲亲', cry:'哭', laugh:'大笑', smile:'微笑', push:'推', pull:'拉', throw:'扔',
+    catch:'接住', climb:'攀爬', crawl:'爬行', hop:'单脚跳', wash:'清洗', brush:'刷牙',
+    cook:'做饭', drive:'开车', ride:'骑', kick:'踢', swing:'荡秋千', dig:'挖土',
+    catchball:'接球', sweep:'扫地', open:'打开', close:'关上', buy:'买', give:'给', take:'拿',
+    look:'看', listen:'听', speak:'说话', think:'思考', find:'找到', help:'帮忙', wait:'等待',
+    come:'过来', go:'走开', wake:'睡醒', smell:'闻', taste:'尝', touch:'摸', hold:'握住',
+    fix:'修理', build:'搭建', carry:'搬', hide:'躲藏', seek:'搜寻', share:'分享', count:'数数',
+    paint:'涂颜色', fold:'折叠', cut:'剪', stack:'叠高', roll:'滚动', spin:'转圈', break:'打碎' },
+  feelings: { happy:'开心', sad:'难过', angry:'生气', scared:'害怕', tired:'累了',
+    excited:'兴奋', surprised:'惊讶', bored:'无聊', proud:'自豪', shy:'害羞', hungry:'饿了',
+    thirsty:'渴了', sick:'不舒服', sleepy:'困了', love:'爱', kind:'友善', brave:'勇敢',
+    calm:'冷静', funny:'有趣', clever:'聪明', lonely:'孤单', worried:'担心', friendly:'友好',
+    'shy face':'害羞的脸' },
+  home: { house:'房子', door:'门', window:'窗户', bed:'床', chair:'椅子', table:'桌子',
+    sofa:'沙发', lamp:'台灯', clock:'时钟', mirror:'镜子', cup:'杯子', spoon:'勺子', fork:'叉子',
+    knife:'餐刀', plate:'盘子', bowl:'碗', towel:'毛巾', soap:'肥皂', key:'钥匙', box:'盒子',
+    basket:'篮子', pillow:'枕头', blanket:'毯子', television:'电视机', phone:'手机',
+    toilet:'马桶', bath:'浴缸', candle:'蜡烛', fridge:'冰箱', oven:'烤箱', sink:'水槽',
+    broom:'扫把', stairs:'楼梯', roof:'屋顶', floor:'地板', wall:'墙壁', garage:'车库',
+    curtain:'窗帘', rug:'地毯', cupboard:'碗柜', drawer:'抽屉', stove:'炉子', kettle:'烧水壶',
+    pot:'汤锅', pan:'平底锅', jar:'罐子', bottle:'水瓶', lid:'锅盖', straw:'吸管',
+    doorbell:'门铃' },
+  school: { book:'书', pen:'钢笔', pencil:'铅笔', crayon:'蜡笔', ruler:'尺子', scissors:'剪刀',
+    glue:'胶水', bag:'书包', desk:'书桌', board:'黑板', eraser:'橡皮', notebook:'本子',
+    paper:'纸', chalk:'粉笔', map:'地图', globe:'地球仪', classroom:'教室', computer:'电脑',
+    tablet:'平板电脑', calculator:'计算器', stapler:'订书机', paperclip:'回形针', tape:'胶带',
+    pin:'图钉', folder:'文件夹', envelope:'信封', stamp:'邮票', dictionary:'词典',
+    alphabet:'字母表' },
+  adj: { big:'大的', small:'小的', long:'长的', short:'短的', tall:'高的', fast:'快的',
+    slow:'慢的', new:'新的', old:'旧的', clean:'干净的', dirty:'脏的', wet:'湿的', dry:'干的',
+    hard:'硬的', soft:'软的', loud:'大声的', quiet:'安静的', full:'满的', empty:'空的',
+    heavy:'重的', light:'轻的', hot:'热的', cold:'冷的', sweet:'甜的', sour:'酸的',
+    young:'小的', pretty:'漂亮的', rich:'有钱的', poor:'贫穷的', strong:'强壮的',
+    weak:'没力气的', wide:'宽的', narrow:'窄的', deep:'深的', thick:'厚的', thin:'薄的',
+    sharp:'锋利的', bright:'明亮的', dark:'黑暗的', noisy:'吵闹的', tidy:'整齐的',
+    messy:'凌乱的', early:'早的', late:'迟的', scary:'吓人的', silly:'傻气的',
+    'sweet taste':'甜甜的味道' },
+  toilet: { toilet:'马桶', soap:'香皂', sink:'洗手池', 'brush my teeth':'刷牙', bathtub:'浴盆',
+    mirror:'镜子', lotion:'护肤露', tissue:'纸巾', sparkle:'亮晶晶', water:'水', shower:'淋浴',
+    poop:'便便' },
+  dress: { shirt:'上衣', pants:'长裤', shoes:'运动鞋', socks:'袜子', coat:'大衣', cap:'帽子',
+    dress:'裙子', shorts:'短裤', boots:'靴子', tie:'领带', sweater:'毛衣', underwear:'内裤',
+    'flip flops':'凉拖鞋', buttons:'纽扣', swimsuit:'泳衣', bathrobe:'浴袍' },
+  morning: { bed:'床', clock:'时钟', sunrise:'日出', sleepy:'困困的', yawn:'打哈欠',
+    window:'窗户', breakfast:'早餐', backpack:'双肩包', pancake:'松饼', alarm:'闹钟',
+    morning:'早晨', stretch:'伸懒腰', 'on time':'准时', up:'起床', ribbon:'蝴蝶结发带' },
+  meal: { plate:'盘子', milk:'牛奶', spoon:'勺子', hungry:'饿了', soup:'汤', bread:'面包',
+    juice:'果汁', lollipop:'棒棒糖', salad:'沙拉', apple:'苹果', chopsticks:'筷子',
+    lunch:'午饭', dinner:'晚饭', taco:'墨西哥卷饼', dumpling:'饺子', eggplant:'茄子',
+    sushi:'寿司', waffle:'华夫饼', birthday:'生日', menu:'菜单' },
+  class_rules: { books:'书本', pencil:'铅笔', chair:'椅子', ruler:'尺子', paint:'颜料',
+    crayon:'蜡笔', scissors:'剪刀', music:'音乐', brain:'大脑', hand:'举手', school:'学校',
+    song:'歌曲', trash:'垃圾', recycle:'回收', calendar:'日历', instrument:'乐器',
+    piano:'钢琴', violin:'小提琴', art:'美术' },
+  polite: { please:'请', sorry:'对不起', hello:'你好', smile:'微笑', hug:'拥抱', give:'给',
+    gift:'礼物', yes:'好的', wait:'等一下', love:'关爱', 'thank you':'谢谢',
+    'excuse me':'打扰一下', 'good morning':'早上好', 'good night':'晚安', 'good job':'做得好',
+    welcome:'不客气', 'high five':'击掌', yay:'耶', cheer:'欢呼', wow:'哇' },
+  play: { ball:'球', run:'跑步', flip:'翻跟头', again:'再来一次', medal:'奖牌', kite:'风筝',
+    target:'靶心', glove:'手套', game:'游戏', balloon:'气球', slide:'滑梯', splash:'水花',
+    dinosaur:'恐龙', tent:'帐篷', flashlight:'手电筒', win:'赢了', 'ping pong':'乒乓球',
+    race:'赛跑', castle:'城堡', dragon:'飞龙' },
+  body_needs: { tired:'累了', sick:'生病了', cold:'着凉', hot:'好热', hurt:'受伤',
+    happy:'开心', sad:'难过', rest:'休息', thirsty:'口渴', scared:'害怕', sneeze:'打喷嚏',
+    bandage:'绷带', medicine:'药', fever:'发烧', ouch:'哎哟', hospital:'医院',
+    wheelchair:'轮椅' },
+  safety: { stop:'停', danger:'危险', help:'求救', walk:'慢走', eyes:'眼睛', halt:'停下',
+    handshake:'握手', forbidden:'禁止', 'seat belt':'安全带', 'life vest':'救生衣',
+    mask:'口罩', sharp:'尖锐', plug:'插头', 'traffic light':'红绿灯', hammer:'锤子',
+    name:'名字牌', germs:'细菌', 'police car':'警车', lock:'锁', fire:'火', street:'马路',
+    'zebra crossing':'斑马线' },
+  weather_day: { sun:'太阳', rain:'下雨', cloud:'云', wind:'刮风', snow:'雪', umbrella:'雨伞',
+    rainbow:'彩虹', moon:'月亮', star:'星星', lightning:'闪电', night:'夜晚', noon:'中午',
+    evening:'傍晚', foggy:'有雾', weather:'天气', 'ice cream':'冰淇淋', planet:'星球',
+    winter:'冬天', warm:'暖和' },
+};
+// 合并到词条对象上：dueWords 的副本走 Object.assign，会自动带上 zh
+for (const g of Object.keys(BANK)) for (const w of BANK[g]) w.zh = (ZH[g] || {})[w.w] || '';
+
 const ALL_WORDS = Object.values(BANK).flat();
 // 词面 → 词条（§P1-3 贴纸页按存档里的词键取图，逐帧 find 会被 789 词拖成每帧线性扫）
 const WORD_INDEX = new Map(ALL_WORDS.map(w => [w.w, w]));
@@ -4888,13 +5050,24 @@ function drawMeet(){
   drawWordArt(q.word, cx, y + h * 0.42, art, w * 0.8);
 
   const label = (q.word.w || '').toUpperCase();
-  const fs = fitTextSize(label, w * 0.86, Math.min(30*s, h * 0.17), 800);
+  // 中文词义只给陪玩的大人看（图有歧义时消歧、大人生词）。英文收缩一档给第二行腾位置，
+  // 装不下就整行不画：宁可家长少看一行字，也不让字挤出卡片或压到词图上。
+  const zhLabel = q.word.zh || '';
+  const fs = fitTextSize(label, w * 0.86, Math.min(30*s, h * (zhLabel ? 0.15 : 0.17)), 800);
+  const zhFs = (fs && zhLabel) ? fitZh(zhLabel, w * 0.8, Math.min(fs * 0.72, 20*s, h * 0.11), 10) : 0;
   if (fs){
     ctx.font = `800 ${fs}px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#1e3a5f';
-    ctx.fillText(label, cx, y + h * 0.82);
+    ctx.fillText(label, cx, y + h * (zhFs ? 0.75 : 0.82));
+  }
+  if (zhFs){
+    ctx.font = `800 ${zhFs}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(30,58,95,0.72)';
+    ctx.fillText(zhLabel, cx, y + h * 0.9);
   }
   // NEW 角标：这是整局里唯一一次"新"的宣告，之后它只在庆祝页以掌握印的形式回看。
   // 贴在卡片内侧左上角——外挂在右上角会盖住玩家名牌（2026-12-10 实页截图发现）
@@ -4991,13 +5164,20 @@ function drawOptions(){
       ctx.fillStyle = (o.state === 'dim' || o.state === 'locked') ? '#8b9bab' : '#25384a';
       const maxLabelW = w * 0.88;
       let labelSize = Math.max(13, Math.min(w * 0.19, 40*S));
+      // 中文跟着英文一起揭示：出题阶段画中文=把答案写在题面上（和印单词是同一件事）
+      const zhSize = fitZh(o.data.zh, w * 0.9, Math.min(w * 0.17, h * 0.13, 28*S), 10);
+      if (zhSize) labelSize = Math.min(labelSize, h * 0.15);
       ctx.font = `800 ${labelSize}px ${FONT}`;
       const measured = ctx.measureText(o.data.w).width;
       if (measured > maxLabelW){
         labelSize = Math.max(10, labelSize * (maxLabelW / measured));
         ctx.font = `800 ${labelSize}px ${FONT}`;
       }
-      ctx.fillText(o.data.w, cx, y + h*0.79);
+      ctx.fillText(o.data.w, cx, y + h * (zhSize ? 0.745 : 0.79));
+      if (zhSize){
+        ctx.font = `800 ${zhSize}px ${FONT}`;
+        ctx.fillText(o.data.zh, cx, y + h * 0.9);
+      }
     }
     ctx.restore();
 
@@ -5765,6 +5945,14 @@ function fitTextSize(text, maxW, baseSize, weight){
   return ctx.measureText(text).width <= maxW ? size : 0;
 }
 
+// 中文行专用：fitFontSize 的 12px 地板只保证「宽度收得下」，不保证这行字本来就够大。
+// 中文只服务家长，画成 7px 等于没画，所以低于 floor 直接返回 0，调用点据此整行不画。
+function fitZh(text, maxW, baseSize, floor){
+  if (!text) return 0;
+  const fs = fitTextSize(text, maxW, baseSize, 800);
+  return fs >= (floor || 11) ? fs : 0;
+}
+
 function drawUltraSprite(cx, baseY, pxSize, heroIdx, pose, t){
   const spriteW = ULTRA_W * pxSize;
   const spriteH = ULTRA_H * pxSize;
@@ -6496,10 +6684,21 @@ function drawReviewCard(w, cw, chh, active, s, mini){
   ctx.shadowColor = 'transparent'; ctx.shadowOffsetY = 0;
   const artSize = Math.min(cw*0.36, chh*0.44);
   drawWordArt(w, 0, -chh*0.17, artSize, cw*0.72);
-  ctx.font = `800 ${Math.min(cw*0.16, chh*0.22, 24*s)}px ${FONT}`;
+  // 中文词义只给家长看（通关/补救/庆祝三页共用这张卡）。小卡纵向只有几十像素，装不下「图+英+中」三行时
+  // 按中文优先降级：够大就两行，只够一行就只画中文（孩子靠图认词、家长靠中文认词，英文是这张卡上可省的一行），
+  // 连中文都到不了可读地板（沙箱实测 900x300 的卡只有 14px 高）则保持原样，别画 3px 的糊字。
+  const enSize = Math.min(cw*0.16, chh*0.22, 24*s);
+  const zhBoth = fitZh(w.zh, cw*0.9, Math.min(cw*0.15, chh*0.17, 20*s), 10);
+  const zhSolo = (zhBoth || !w.zh) ? 0 : fitZh(w.zh, cw*0.9, enSize, 9);
+  ctx.font = `800 ${zhBoth ? Math.min(enSize, chh*0.2) : enSize}px ${FONT}`;
   ctx.fillStyle = '#22303f';
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(w.w, 0, chh*0.28);
+  if (!zhSolo) ctx.fillText(w.w, 0, chh*(zhBoth ? 0.2 : 0.28));
+  if (zhBoth || zhSolo){
+    ctx.font = `800 ${zhBoth || zhSolo}px ${FONT}`;
+    ctx.fillStyle = 'rgba(34,48,63,0.72)';
+    ctx.fillText(w.zh, 0, chh*(zhBoth ? 0.4 : 0.28));
+  }
   if (ok){
     ctx.font = `900 ${Math.min(cw*0.2, chh*0.24, 30*s)}px ${FONT}`;
     ctx.fillStyle = '#2f9c55';
@@ -7356,7 +7555,20 @@ function drawTeacher(){
     if (e.word.px || e.word.swatch || e.word.crayon){ drawWordArt(e.word, px + 40*s, y, 20*s, 30*s); }
     else ctx.fillText((e.word.es && e.word.es[0]) || '', px + 30*s, y);
     ctx.font = `800 ${17*s}px ${FONT}`;
+    const enW = ctx.measureText(e.word.w).width;
     ctx.fillText(e.word.w, px + 62*s, y);
+    // 家长词表跟着带中文：这页的读者本来就是大人，"squid / sloth / hedgehog" 不认识时
+    // 只能连猜。词名列与正确率条之间只有 128*s 的槽位，挤不下就整段不画（不换行、不压条）。
+    if (e.word.zh){
+      const slot = (px + 190*s) - (px + 62*s + enW + 7*s) - 4*s;
+      const zhSize = slot > 10*s ? fitTextSize(e.word.zh, slot, 13*s, 700) : 0;
+      if (zhSize){
+        ctx.font = `700 ${zhSize}px ${FONT}`;
+        ctx.fillStyle = 'rgba(50,80,110,0.62)';
+        ctx.fillText(e.word.zh, px + 62*s + enW + 7*s, y);
+        ctx.fillStyle = '#22303f';
+      }
+    }
 
     const barX = px + 190*s, barW = pw - 190*s - 130*s;
     rr(barX, y - 7*s, barW, 14*s, 7*s);
