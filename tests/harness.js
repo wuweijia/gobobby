@@ -37,8 +37,14 @@ function extractScript(html){
 // "五套亮不亮、分不分得开、插值走不走得完"只能在测试侧对色值本身算。
 // 2026-12-13 中文释义追加 ZH：漏词能从词条侧查，但 ZH 表里拼错的组名/词面会被合并循环静默忽略，
 // 孤儿键只能反向对着表本身断——所以把表本身导出，而不是让测试去重述一遍内容。
+// 2026-12-14 追逐追加 strikePoint：光束命中点是「打在移动中的怪兽身上」还是「打在出生点的空气里」
+// 的唯一可读真源（drawStrike 走的是渐变+lighter，rectLog 看不见）。
+// 同批追加 monsterShownX/heroShownX/CHASE_MAX：橡皮筋追逐把双方位置从「布局常量」改成了「每帧派生」，
+// 越界/重叠/间距带这三条只能问函数本身；transform 在沙箱里没建模，画出来的 x 无从反查。
+// 同批追加 chaseFit/BOSS_SCALE：精灵盒宽度同样画不出来，「两个角色之间到底有没有空气带」只能问这条
+// 几何判据；Boss 的 ×1.25 体型是玩法契约，也是布局预算，必须能被测试引用而不是抄一遍字面量。
 const EXPORTS = '{G,Store,BANK,LEVELS,ALL_WORDS,PALETTES,LEVEL_MONSTERS,REVIEW_STEPS,' +
-  'wordUsable,picKey,artLen,wordArtWidth,drawWordArt,ZH,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,cheerFade,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel,NAMED_LINES,streakSlots,MEET_DUR,monsterMoves,MONSTER_MOVES,startAdvance,bossEnraged,fxSlots,masteryStamp,stampBox,cardArtBox,cardTextBox,stickerSheet,reviewStickerDot,STICKERS_PER_SHEET,STICKER_BGS,shieldSaves,runMaxHp,BASE_MAX_HP,GENTLE_MAX_HP,SHIELD_DUR,shieldLayout,viewScale,hudHeartsLayout,resumeFromRemedy,teacherListFit,ZONES,zoneMix,ADVANCE_DUR}';
+  'wordUsable,picKey,artLen,wordArtWidth,drawWordArt,ZH,buildWordQueue,startGame,startRound,ask,answer,impact,onPointer,update,render,resize,L,Speech,AudioFX,startSelectedLevel,restartGame,Pron,GROUP_OF,decoyScore,pickDecoys,makeRound,roundQuestion,roundResult,startReview,startReviewGroup,reviewAnswer,finishReviewGroup,exitToSelect,startCheer,showClear,beginRemedy,startMini,miniTap,miniNext,miniTick,cheerFade,refreshDueCount,drawCollection,unlockedPalIdx,isUnlocked,PAL_UNLOCK,UNLOCK_STEPS,DEX_PAGES,awardMonsterStars,starStripLayout,nextRound,miniInQuiz,CLEAR_INERT_ALPHA,MAX_LEVEL_STARS,praise,wordSentence,playerName,setTeacherPanel,NAMED_LINES,streakSlots,MEET_DUR,monsterMoves,MONSTER_MOVES,startAdvance,bossEnraged,fxSlots,masteryStamp,stampBox,cardArtBox,cardTextBox,stickerSheet,reviewStickerDot,STICKERS_PER_SHEET,STICKER_BGS,shieldSaves,runMaxHp,BASE_MAX_HP,GENTLE_MAX_HP,SHIELD_DUR,shieldLayout,viewScale,hudHeartsLayout,resumeFromRemedy,teacherListFit,ZONES,zoneMix,ADVANCE_DUR,strikePoint,monsterShownX,heroShownX,CHASE_MAX,chaseFit,BOSS_SCALE}';
 
 // 2026-12-11 §P0-1 修订：首遇词（seen===0）这一格永远不出三选一——它走初见拍（图卡放大 + 读词），
 // 孩子点大卡（或 5s 看门狗）才结算。所以"我要一道真题"的夹具必须先把词标成已认识，否则整只怪兽

@@ -1675,7 +1675,9 @@ function bakeSprite(key, W, H, parts, ramps, opts){
 
 // ---------- 英雄 ----------
 const ULTRA_W = 34, ULTRA_H = 50;
-const HERO_HAND = { idle:[28,33], punch:[33,25], kick:[5,21], wave:[32,26], victory:[30,17], fire:[30,26], hurt:[26,21], runA:[30,26], runB:[30,26] };
+// 2026-12-14 追逐改造：近战三式（punch/kick/wave）随攻击固定成光线一起删除——
+// 隔着半屏冲上来挥拳与「在后面追」是同一句话，留着只会让光束起点错位。
+const HERO_HAND = { idle:[28,33], victory:[30,17], fire:[30,26], hurt:[26,21], runA:[30,26], runB:[30,26] };
 
 function heroParts(pose){
   const P=[]; const cx=ULTRA_W/2;
@@ -1703,9 +1705,6 @@ function heroParts(pose){
 
   let aL,aR,fL,fR;
   if (pose==='idle'){ aL=[cx-12.5,34]; aR=[cx+12.5,34]; fL=[cx-4.6,47.5]; fR=[cx+4.6,47.5]; }
-  else if (pose==='punch'){ aL=[cx-9.5,31]; aR=[cx+16,25]; fL=[cx-8.5,47.5]; fR=[cx+5.5,47.5]; }
-  else if (pose==='kick'){ aL=[cx-12.5,21]; aR=[cx+8.5,32]; fL=[cx-4.6,47.5]; fR=[cx+16,38]; }
-  else if (pose==='wave'){ aL=[cx-10.5,27]; aR=[cx+15,27]; fL=[cx-6.5,47.5]; fR=[cx+6.5,47.5]; }
   else if (pose==='hurt'){ aL=[cx-9,20]; aR=[cx+9,20]; fL=[cx-6,47.5]; fR=[cx+7,47.5]; }
   else if (pose==='runA'){ aL=[cx-13.5,28.5]; aR=[cx+13.5,26]; fL=[cx-9.5,46.5]; fR=[cx+7.5,47.5]; }
   else if (pose==='runB'){ aL=[cx-11,26]; aR=[cx+14.5,28.5]; fL=[cx+6.5,46.5]; fR=[cx-7.5,47.5]; }
@@ -1737,6 +1736,9 @@ function heroSprite(heroIdx, pose){
 
 // ---------- 怪兽 ----------
 const MON_W = 56, MON_H = 38;
+// Boss 体型倍率（玩法契约：第 3 只更大、多一颗星）。2026-12-14 起它同时是**布局预算**：
+// 追逐的空气带判据要按最胖的那只算，所以 computeLayout 的宽度带提前除以它。
+const BOSS_SCALE = 1.25;
 
 // 每关一只专属怪兽，造型必须一眼是"外星生物"而不是动物
 const LEVEL_MONSTERS = ['cyclops', 'trieye', 'tentacle', 'winged', 'maw', 'fuzz', 'kaiju'];
@@ -2250,107 +2252,6 @@ const AudioFX = (() => {
       o.connect(g); g.connect(sfx); o.start(st); o.stop(st+0.5);
     });
   }
-  function punchSwing(){
-    const c = ok(); if (!c) return;
-    const t0 = c.currentTime;
-    const n = noiseSrc(t0, 0.16);
-    const nf = c.createBiquadFilter(); nf.type = 'bandpass'; nf.Q.value = 2.2;
-    nf.frequency.setValueAtTime(2400, t0);
-    nf.frequency.exponentialRampToValueAtTime(600, t0 + 0.13);
-    const ng = c.createGain();
-    ng.gain.setValueAtTime(0.0001, t0);
-    ng.gain.exponentialRampToValueAtTime(0.2, t0 + 0.03);
-    ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.15);
-    n.connect(nf); nf.connect(ng); ng.connect(sfx);
-  }
-  function punchHit(){
-    const c = ok(); if (!c) return;
-    const t0 = c.currentTime;
-    const o = c.createOscillator(); o.type = 'sine';
-    o.frequency.setValueAtTime(190, t0);
-    o.frequency.exponentialRampToValueAtTime(46, t0 + 0.13);
-    const g = c.createGain();
-    g.gain.setValueAtTime(0.85, t0);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.19);
-    o.connect(g); g.connect(sfx);
-    o.start(t0); o.stop(t0 + 0.21);
-    const n = noiseSrc(t0, 0.07);
-    const nf = c.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 1800; nf.Q.value = 1.1;
-    const ng = c.createGain();
-    ng.gain.setValueAtTime(0.42, t0);
-    ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.07);
-    n.connect(nf); nf.connect(ng); ng.connect(sfx);
-  }
-  function kickSwing(){
-    const c = ok(); if (!c) return;
-    const t0 = c.currentTime;
-    const n = noiseSrc(t0, 0.24);
-    const nf = c.createBiquadFilter(); nf.type = 'bandpass'; nf.Q.value = 1.4;
-    nf.frequency.setValueAtTime(500, t0);
-    nf.frequency.exponentialRampToValueAtTime(2600, t0 + 0.2);
-    const ng = c.createGain();
-    ng.gain.setValueAtTime(0.0001, t0);
-    ng.gain.exponentialRampToValueAtTime(0.22, t0 + 0.05);
-    ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.23);
-    n.connect(nf); nf.connect(ng); ng.connect(sfx);
-  }
-  function kickHit(){
-    const c = ok(); if (!c) return;
-    const t0 = c.currentTime;
-    const o = c.createOscillator(); o.type = 'triangle';
-    o.frequency.setValueAtTime(150, t0);
-    o.frequency.exponentialRampToValueAtTime(34, t0 + 0.2);
-    const g = c.createGain();
-    g.gain.setValueAtTime(1.0, t0);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.28);
-    o.connect(g); g.connect(sfx);
-    o.start(t0); o.stop(t0 + 0.3);
-    const n = noiseSrc(t0, 0.13);
-    const nf = c.createBiquadFilter(); nf.type = 'lowpass';
-    nf.frequency.setValueAtTime(2600, t0);
-    nf.frequency.exponentialRampToValueAtTime(300, t0 + 0.12);
-    const ng = c.createGain();
-    ng.gain.setValueAtTime(0.5, t0);
-    ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.13);
-    n.connect(nf); nf.connect(ng); ng.connect(sfx);
-  }
-  function waveSwing(){
-    const c = ok(); if (!c) return;
-    const t0 = c.currentTime;
-    const o = c.createOscillator(); o.type = 'sawtooth';
-    o.frequency.setValueAtTime(220, t0);
-    o.frequency.exponentialRampToValueAtTime(1400, t0 + 0.16);
-    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 3.5;
-    f.frequency.setValueAtTime(400, t0);
-    f.frequency.exponentialRampToValueAtTime(2600, t0 + 0.16);
-    const g = c.createGain();
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(0.22, t0 + 0.04);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.22);
-    o.connect(f); f.connect(g); g.connect(sfx);
-    o.start(t0); o.stop(t0 + 0.24);
-  }
-  function waveHit(){
-    const c = ok(); if (!c) return;
-    const t0 = c.currentTime;
-    [330, 495, 660].forEach((f, i) => {
-      const o = c.createOscillator(); o.type = 'square'; o.frequency.value = f;
-      const lp = c.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value = 2200;
-      const g = c.createGain();
-      const st = t0 + i*0.02;
-      g.gain.setValueAtTime(0.0001, st);
-      g.gain.exponentialRampToValueAtTime(0.13, st + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, st + 0.24);
-      o.connect(lp); lp.connect(g); g.connect(sfx);
-      o.start(st); o.stop(st + 0.26);
-    });
-    const n = noiseSrc(t0, 0.3);
-    const nf = c.createBiquadFilter(); nf.type='highpass'; nf.frequency.value = 900;
-    const ng = c.createGain();
-    ng.gain.setValueAtTime(0.22, t0);
-    ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3);
-    n.connect(nf); nf.connect(ng); ng.connect(sfx);
-  }
   function growl(){
     const c = ok(); if (!c) return;
     const t0 = c.currentTime;
@@ -2423,8 +2324,6 @@ const AudioFX = (() => {
     resume,
     setEnabled(v){ enabled = v; if (master) master.gain.value = v ? 0.85 : 0; },
     beam, impact, cry, pop, chime, wrong, whoosh, unlock,
-    punch: punchSwing, punchHit, kick: kickSwing, kickHit,
-    wave: waveSwing, waveHit,
     growl, heroHurt, gameOver
   };
 })();
@@ -2665,7 +2564,9 @@ function shieldSaves(hp, left){ return left > 0 && hp === 1; }
 // 盾的椭圆骑在奥特曼胸口、朝怪兽一侧探出。硬约束是整块留在战斗带内：
 // 上不压 HUD 心带（血量必须一直读得到），下不压单词卡（单词永远是画面里最亮的一块）。
 function shieldLayout(s){
-  const u = L.ultra;
+  // 2026-12-14 追逐：护盾必须骑在跑动中的奥特曼身上（G.ultra），不是布局基准 L.ultra。
+  // 几何判据（rx/ry 与战斗带的上下夹取）一个字没改，shield.test.js 的布局断言仍按 L 口径成立。
+  const u = G.ultra;
   const spriteW = ULTRA_W * L.ultraS, spriteH = ULTRA_H * L.ultraS;
   const rx = Math.max(16*s, spriteW * 0.62);
   const ry = Math.max(16*s, spriteH * 0.30);
@@ -2714,6 +2615,10 @@ const G = {
   selectRects: [],
   stats: {},
   ultra: { x: 0, y: 0, pose: 'idle', poseT: 0, glow: 0 },
+  // 橡皮筋追逐（2026-12-14）：d 是「怪兽相对出生点逃出去多远」（px，向右为正），
+  // 奥特曼反向走 0.6d。双方位置只由这一个数决定，答对收窄、答错拉开，非追逐态归零。
+  chase: { d: 0, to: 0 },
+  counterShot: null,
   monster: null,
   question: null,
   // 战斗答对时展示的例句（Task 3）：wordSentence 写好整句、无 sent 则 null；出题即清。
@@ -2723,7 +2628,6 @@ const G = {
   strike: null,
   attack: null,
   attackTarget: null,
-  attackQueue: null,
   particles: [],
   confetti: [],
   shakeMag: 0,
@@ -2833,14 +2737,18 @@ function computeLayout(){
   L.bh = bh;
   L.groundY = L.optTop - Math.max(10, 12*S);
 
-  const spriteTargetH = Math.min(bh * 0.62, (LANDSCAPE ? 330 : 300) * S);
+  // 2026-12-14 追逐几何：橡皮筋要读得出「前面跑、后面追」，两个精灵盒之间必须先买出一条空气带。
+  // 旧口径（怪兽 0.67W 宽、奥特曼 0.40W 宽、锚点 0.23W/0.70W）在 360 竖屏上盒子**重叠 23px**，
+  // 拉伸再大也只是贴身互殴。所以双方各加一条「宽度带」夹取：窄手机先让宽度，
+  // 平板与横屏仍走原来的高度比例（那边空气本来就管够，不做无谓缩小）。
+  const spriteTargetH = Math.min(bh * 0.62, (LANDSCAPE ? 330 : 300) * S, W * 0.44);
   L.ultraS = Math.max(2.2, spriteTargetH / ULTRA_H);
-  L.ultra = { x: W * (LANDSCAPE ? 0.19 : 0.23), y: L.groundY };
-  L.monsterR = Math.min(S * (LANDSCAPE ? 156 : 172), bh * 0.44);
+  L.ultra = { x: W * 0.19, y: L.groundY };
+  L.monsterR = Math.min(S * (LANDSCAPE ? 156 : 172), bh * 0.44, W * 0.24 / BOSS_SCALE);
   L.monsterH = (MON_H * (L.monsterR * 2.05 / MON_W));
   L.monsterFoot = L.optTop - Math.max(26*S, 18);
   L.monsterHome = {
-    x: W * (LANDSCAPE ? 0.725 : 0.70),
+    x: W * (LANDSCAPE ? 0.725 : 0.685),
     y: L.monsterFoot
   };
   if (G.state === 'title'){
@@ -2981,7 +2889,7 @@ function awardMonsterStars(){
     // G.comboFx 是计数钩子（与 G.starLayout 同姿势），让测试能断言"发没发"。
     // 刻意不碰下面"每局一次"的 G.gold 解锁块：那是另一类事件（run 级），两者同帧可共存。
     spawnConfetti(24);
-    burst(L.ultra.x, L.ultra.y - 60*S, GOLD.glow, 14);
+    burst(G.ultra.x, G.ultra.y - 60*S, GOLD.glow, 14);   // 2026-12-14：跟着追跑中的位置，不是布局基准
     G.flashFrame = 0.06;
     G.flashAlpha = Math.max(G.flashAlpha, 0.24);
     G.shakeMag = Math.max(G.shakeMag, 16*S);
@@ -3045,8 +2953,12 @@ function refreshDueCount(force){
 
 function relayout(){
   computeLayout();
-  if (G.monster){ G.monster.x = L.monsterHome.x; G.monster.y = L.monsterHome.y; }
-  G.ultra.x = L.ultra.x; G.ultra.y = L.ultra.y;
+  // 双方位置一律交给 chaseUpdate 重算：转屏时把还在拉伸的橡皮筋硬拍回 home，等于画面瞬间跳半屏。
+  // intro 的飞入按 W 逐帧重算、advance 的跑位另有编排，这两个状态 chaseUpdate 不插手，只补基准 x。
+  if (G.monster) G.monster.y = L.monsterHome.y;
+  G.ultra.y = L.ultra.y;
+  if (G.state === 'intro' || G.state === 'advance') G.ultra.x = L.ultra.x;
+  else chaseUpdate(0);
   for (const o of G.options) o.rect = L.options[G.options.indexOf(o)];
   refreshDueCount(true);   // 进出状态 / 换屏：复习按钮的 N 必须立刻对齐真实到期数
 }
@@ -3177,8 +3089,10 @@ function startRound(){
     move: null,
     // 暴走俯身的坡度（spec 2026-12-10 §P1-1）：update 里 0→1 平滑，随这只怪兽一起生灭
     enrageK: 0,
-    tilt: 0, dodgeT: 0, blink: 0, blinkT: rand(1.5,4), scale: boss ? 1.25 : 1, hidden: false
+    tilt: 0, dodgeT: 0, blink: 0, blinkT: rand(1.5,4), scale: boss ? BOSS_SCALE : 1, hidden: false
   };
+  // 新怪兽从"零拉伸"起跑：上一只被追到的距离不能带到下一只身上
+  G.chase.d = G.chase.to = 0;
   if (G.levelPals.length < MONSTERS_PER_LEVEL) G.levelPals.push({ type: G.monster.type, palIdx });
   G.state = 'intro';
   G.ultra.pose = 'idle';
@@ -3279,42 +3193,84 @@ function ask(){
   G.awaitLevelSay = false;
 }
 
-const ATTACKS = ['beam', 'punch', 'kick', 'wave'];
+// 2026-12-14 追逐改造：攻击固定为光线（startAttack 里直接写 G.attack='beam'）。
+// 近战三式（punch/kick/wave）连同音效、姿势、特效、招式轮换队列一并删除——
+// 「隔着半屏发射」与「冲上去挥拳」不能同时成立，留着就是永远不会触发的死分支。
 
-function pickAttack(){
-  const seq = G.attackQueue || (G.attackQueue = shuffle(ATTACKS.slice()));
-  if (!seq.length) G.attackQueue = shuffle(ATTACKS.slice());
-  return G.attackQueue.pop();
+// ---------- 橡皮筋追逐 ----------
+// 怪兽在右带里逃、奥特曼在左带里追，世界滚动，双方永远留在画面内（幼儿看得懂"谁在打谁"）。
+// d 是唯一真源（px，向右为正=距离拉开）：答对压负、答错推正，每帧回弹到 0。
+const CHASE_MAX = 0.06;        // 答错挣开的最远拉伸（×W）：逃得远，但怪兽盒不能因此出屏
+const CHASE_CLOSE = 0.03;      // 答对扑近的最紧拉伸（×W）：只有逃的一半，光线才有距离可飞
+const CHASE_HERO_K = 0.5;      // 奥特曼反向位移系数：间距变化 = 1.5×d，且左缘不会被挤出屏幕
+const CHASE_SCROLL = 0.18;     // 战斗态世界滚动（×W/s），推进段 0.85 仍明显更快
+const CHASE_RUN = ['play', 'counter', 'cheer'];   // 真正"在跑"的状态；初见/揭示拍站定讲词
+
+// 追逐可读性的几何真源（tests/chase.test.js 契约 G）：双方精灵盒之间的空气带有多宽、
+// 扑到最紧还剩多少、拉到最远两只会不会出屏。沙箱的 rectLog 看不见精灵盒（transform 未建模），
+// 所以只能把判据本身抽成纯函数暴露出去，而不是让测试重述一遍布局常量。
+function chaseFit(){
+  const heroW = ULTRA_W * L.ultraS;
+  const monsterW = L.monsterR * 2.05 * ((G.monster && G.monster.scale) || 1);
+  const air = (L.monsterHome.x - L.ultra.x) - (heroW + monsterW) / 2;
+  return { heroW, monsterW, air,
+    tight: air - CHASE_CLOSE * W * (1 + CHASE_HERO_K),
+    monsterEdge: L.monsterHome.x + monsterW / 2 + CHASE_MAX * W,
+    heroEdge: L.ultra.x - CHASE_MAX * W * CHASE_HERO_K - heroW / 2 };
+}
+
+function monsterShownX(){ return G.monster ? G.monster.x : L.monsterHome.x + G.chase.d; }
+function heroShownX(){ return G.ultra.x; }
+
+// 怪兽回头扔弹的手位（反击拍能量弹的起点/落点真源）。起点跟着**当时**的怪兽走：
+// 预备拍里橡皮筋正把它送出去，出手瞬间不重取快照的话，弹会在它身后几十像素的空气里凭空亮起。
+function monsterHand(){
+  const m = G.monster;
+  const sc = (m && m.scale) || 1;
+  const mh = (L.monsterH || L.monsterR*1.5) * sc;
+  return { x: (m ? m.x : monsterShownX()) - L.monsterR*0.45*sc, y: L.monsterFoot - mh*0.6 };
+}
+function heroChest(){ return { x: G.ultra.x + 6*S, y: G.ultra.y - 104*S }; }
+
+// 答对 close=true 收窄、答错拉远：一次脉冲，由 to 的指数衰减自然回弹
+function chaseKick(close){
+  const lim = (close ? CHASE_CLOSE : CHASE_MAX) * W;
+  G.chase.to = clamp(G.chase.to + (close ? -1 : 1) * lim, -CHASE_CLOSE * W, CHASE_MAX * W);
+}
+
+function chaseUpdate(realDt){
+  const c = G.chase;
+  const run = CHASE_RUN.includes(G.state);
+  c.to = run ? c.to * Math.exp(-realDt * 2.1) : 0;
+  c.d += (c.to - c.d) * Math.min(1, realDt * (run ? 9 : 13));
+  if (Math.abs(c.to - c.d) < 0.06) c.d = c.to;
+  if (Math.abs(c.d) < 0.06) c.d = 0;          // 收口：揭示拍必须真正站定，气泡才不与怪兽错位
+  c.d = clamp(c.d, -CHASE_CLOSE * W, CHASE_MAX * W);
+  // intro 的飞入与 advance 的跑位各自写坐标（落点就是 home + 0），这里绝不插手
+  if (G.state !== 'intro' && G.state !== 'advance'){
+    if (G.monster) G.monster.x = L.monsterHome.x + c.d;
+    G.ultra.x = L.ultra.x - c.d * CHASE_HERO_K;
+    if (run){
+      const p = G.ultra.pose;
+      // 跑动节拍与推进段同款 9Hz；出手/胜利/挨打三个有编排的姿势优先，不被覆盖
+      if (p !== 'fire' && p !== 'victory' && p !== 'hurt') G.ultra.pose = (Math.floor(G.t * 9) % 2) ? 'runB' : 'runA';
+    }
+    if (run) G.worldX += realDt * W * CHASE_SCROLL;
+  }
 }
 
 function startAttack(target){
   const u = G.ultra;
   const color = (G.combo >= 2 || G.gold) ? GOLD : BLUE;
-  const attack = pickAttack();
-  G.attack = attack;
+  G.attack = 'beam';
   G.attackTarget = { x: target.x, y: target.y };
-
-  if (attack === 'punch'){
-    u.pose = 'punch'; u.poseT = 0; u.glow = 0.9;
-    AudioFX.punch();
-    G.strike = { t: 0, dur: 0.30, kind: 'punch', hitAt: 0.15, target, color };
-  } else if (attack === 'kick'){
-    u.pose = 'kick'; u.poseT = 0; u.glow = 0.8;
-    AudioFX.kick();
-    G.strike = { t: 0, dur: 0.42, kind: 'kick', hitAt: 0.22, target, color };
-  } else if (attack === 'wave'){
-    u.pose = 'wave'; u.poseT = 0; u.glow = 1;
-    AudioFX.wave();
-    G.strike = { t: 0, dur: 0.34, kind: 'wave', hitAt: 0.17, target, color };
-  } else {
-    u.pose = 'fire'; u.poseT = 0; u.glow = 1;
-    AudioFX.beam();
-    G.strike = { t: 0, dur: 0.16, kind: 'beam', hitAt: 0.09, target, color };
-  }
+  u.pose = 'fire'; u.poseT = 0; u.glow = 1;
+  AudioFX.beam();
+  G.strike = { t: 0, dur: 0.16, kind: 'beam', hitAt: 0.09, target, color };
 }
 
 function strikePoint(){
-  const tg = G.attackTarget || { x: L.monsterHome.x, y: L.monsterHome.y };
+  const tg = G.attackTarget || { x: monsterShownX(), y: L.monsterHome.y };
   const m = G.monster;
   // Task 11：命中点随体型缩放（脚底为锚，向上 55% 身位）。L.monsterH 为脏值时
   // 旧写法会算出 undefined*0.45 = NaN，这里与兜底高度同源，一并堵住。
@@ -3330,7 +3286,6 @@ function impact(){
   if (!m) return;
   const hp = strikePoint();
   const heavy = G.combo >= 2 || G.gold;
-  const kind = G.attack || 'beam';
 
   G.hitstop = heavy ? 0.11 : 0.085;
   G.shakeMag = Math.max(G.shakeMag, (heavy ? 22 : 16) * S);
@@ -3339,39 +3294,18 @@ function impact(){
   G.flashAlpha = heavy ? 0.30 : 0.20;
   G.chroma = 1;
 
-  if (kind === 'punch'){
-    G.shakeMag *= 1.15;
-    G.hitstop += 0.02;
-    AudioFX.punchHit();
-    G.particles.push({ kind:'punchStar', x: hp.x, y: hp.y, life:0.22, max:0.22, size: 46*S, rot: rand(-0.4,0.4), color:'#fff7cf' });
-  } else if (kind === 'kick'){
-    G.shakeMag *= 1.35;
-    G.hitstop += 0.035;
-    G.punchZoom *= 1.3;
-    AudioFX.kickHit();
-    for (let i=0;i<3;i++){
-      G.particles.push({ kind:'slash', x: hp.x + rand(-40,40)*S, y: hp.y + rand(-40,40)*S,
-        life: 0.24, max: 0.24, rot: rand(-1.1,1.1), len: rand(80,150)*S, w: rand(6,11)*S, color:'#ffffff' });
-    }
-  } else if (kind === 'wave'){
-    AudioFX.waveHit();
-    for (let i=0;i<3;i++){
-      G.particles.push({ kind:'shock', x: hp.x, y: hp.y, life: 0.30 + i*0.06, max: 0.36,
-        r0: 12*S, r1: (170 + i*55)*S, color: i%2 ? '#ffffff' : (heavy ? '#ffe07a' : '#9fe8ff') });
-    }
-  } else {
-    AudioFX.impact();
-  }
+  // 2026-12-14：攻击固定为光线，近战的震屏/顿帧/斩击粒子分支随招式一起删除。
+  AudioFX.impact();
 
   AudioFX.cry();
   if (G.vibrateOn && navigator.vibrate) { try { navigator.vibrate((heavy ? [24,20,34] : 22)); } catch(e){} }
 
   const color = heavy ? GOLD.glow : BLUE.glow;
   burst(hp.x, hp.y, color, heavy ? 26 : 18);
-  G.particles.push({ kind:'shock', x: hp.x, y: hp.y, life: 0.24, max: 0.24, r0: 10*S, r1: (kind==='kick'?240:200)*S, color: heavy ? '#ffe07a' : '#c9f2ff' });
+  G.particles.push({ kind:'shock', x: hp.x, y: hp.y, life: 0.24, max: 0.24, r0: 10*S, r1: 200*S, color: heavy ? '#ffe07a' : '#c9f2ff' });
 
-  m.squash = kind === 'kick' ? 1.45 : 1.25;
-  m.knock = kind === 'kick' ? 1.9 : 1.35;
+  m.squash = 1.25;
+  m.knock = 1.35;
   // 暴走受击加重一档（§P1-1）：形变和击退都放大，压暗上限与伤害数值一个字不动——
   // "更紧张"来自被打得更狠的观感，不是画面更黑或答错代价更高。
   if (bossEnraged(m)){ m.squash *= 1.18; m.knock *= 1.18; }
@@ -3704,7 +3638,8 @@ function exitToSelect(){
   G.zone = G.zoneTo = G.zoneFrom = (G.levelIdx || 0) % ZONES.length;
   G.clearRects = {};
   G.banner = null;
-  G.attackQueue = null;
+  G.chase = { d: 0, to: 0 };
+  G.counterShot = null;
   setTeacherPanel(false);
   Pron.stop();
   AudioFX.whoosh();
@@ -3911,6 +3846,7 @@ function answer(opt){
   if (res.correct){
     opt.state = 'correct';
     opt.st = 0;
+    chaseKick(true);      // 答对 = 追近一步（橡皮筋压向怪兽）
     startAttack({ x: G.monster.x - L.monsterR*0.05, y: G.monster.y - L.monsterR*0.1 });
     // 答对才亮例句（Task 3）：无 sent 的词返回 null，例句行整行不出现
     G.sentenceText = wordSentence(G.question.word);
@@ -3929,7 +3865,9 @@ function answer(opt){
   }
 }
 
-// 怪兽反击：答错时怪兽扑向奥特曼
+// 怪兽反击：2026-12-14 追逐改造 —— 怪兽不再回身扑到奥特曼脸上（那和"在前面跑"是两件事），
+// 而是边跑边回头扔一颗能量弹。时序一个字不动：windup 0.34 / dash 0.24 / hitAt 0.58 / recover 0.9，
+// 'Ouch!' 仍挂在 hitAt、counter 收尾仍完整重读单词（语音契约见 :3825 的注释）。
 function monsterCounter(){
   const m = G.monster;
   if (!m) return;
@@ -3942,6 +3880,12 @@ function monsterCounter(){
     hitAt: 0.58,
     recover: 0.9,
     didHit: false
+  };
+  chaseKick(false);   // 答错 = 被甩开一步（橡皮筋拉向怪兽那一侧）
+  const o = monsterHand(), h = heroChest();
+  G.counterShot = {
+    t: 0, hitAt: G.counter.hitAt, releaseAt: G.counter.windup, released: false, kind,
+    x0: o.x, y0: o.y, x1: h.x, y1: h.y
   };
   AudioFX.growl();
 }
@@ -3982,7 +3926,7 @@ function monsterCounterHit(){
   AudioFX.heroHurt();
   if (G.vibrateOn && navigator.vibrate) { try { navigator.vibrate([40,40,60]); } catch(e){} }
 
-  const ux = L.ultra.x, uy = L.ultra.y - 90*S;
+  const ux = G.ultra.x, uy = G.ultra.y - 90*S;   // 弹落在追跑中的位置，不是布局基准
   for (let i=0;i<14;i++){
     const a = rand(0, TAU), sp = rand(120, 420)*S*0.6;
     G.particles.push({
@@ -4029,7 +3973,7 @@ function updateParticles(dt){
       }
       continue;
     }
-    if (p.kind === 'ring' || p.kind === 'flash' || p.kind === 'starBadge' || p.kind === 'shock' || p.kind === 'slash' || p.kind === 'punchStar') continue;
+    if (p.kind === 'ring' || p.kind === 'flash' || p.kind === 'starBadge' || p.kind === 'shock') continue;
     p.vy += (p.g || 0) * dt;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
@@ -4072,38 +4016,6 @@ function drawParticles(){
       ctx.globalAlpha = k * 0.55;
       ctx.lineWidth = Math.max(1.5, 5*S*(1-t));
       ctx.beginPath(); ctx.arc(p.x, p.y, rr2*0.62, 0, TAU); ctx.stroke();
-      ctx.restore();
-    } else if (p.kind === 'slash'){
-      const t = 1 - k;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.translate(p.x, p.y);
-      ctx.rotate(p.rot);
-      ctx.globalAlpha = k;
-      ctx.strokeStyle = p.color;
-      ctx.lineCap = 'round';
-      ctx.lineWidth = p.w * (1 - t*0.5);
-      const half = p.len * (0.4 + t*0.75);
-      ctx.beginPath(); ctx.moveTo(-half/2, 0); ctx.lineTo(half/2, 0); ctx.stroke();
-      ctx.restore();
-    } else if (p.kind === 'punchStar'){
-      const t = 1 - k;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.translate(p.x, p.y);
-      ctx.rotate(p.rot);
-      ctx.globalAlpha = k * 0.95;
-      ctx.fillStyle = p.color;
-      const R = p.size * (0.55 + t*0.7);
-      ctx.beginPath();
-      for (let i = 0; i < 8; i++){
-        const a = i * Math.PI/4;
-        const rad = i % 2 ? R*0.34 : R;
-        const x = Math.cos(a)*rad, y = Math.sin(a)*rad;
-        i ? ctx.lineTo(x,y) : ctx.moveTo(x,y);
-      }
-      ctx.closePath();
-      ctx.fill();
       ctx.restore();
     } else if (p.kind === 'spark'){
       ctx.save();
@@ -4447,7 +4359,7 @@ function drawUltraman(){
   const hero = HEROES[G.heroIndex] || HEROES[0];
   const pal = hero.pal;
   const victory = u.pose === 'victory';
-  const attacking = u.pose === 'punch' || u.pose === 'kick' || u.pose === 'wave' || u.pose === 'fire';
+  const attacking = u.pose === 'fire';   // 2026-12-14：近战三式已删，只有发射需要手部辉光
 
   const spriteW = ULTRA_W * ps;
   const spriteH = ULTRA_H * ps;
@@ -4467,23 +4379,10 @@ function drawUltraman(){
   const breathe = Math.sin(t * 2.2) * 0.018;
   const hop = victory ? -Math.abs(Math.sin(t * 5)) * 16 * S : 0;
 
-  // 与怪兽的实际水平间距，用于计算突进距离
-  const gapToMonster = G.monster ? Math.max(0, G.monster.x - u.x - L.monsterR * 1.05) : 0;
-
+  // 追逐里的奥特曼不再冲上去打：近战突进位移随招式一起删除，只留发射的后坐与挨打的倒飞。
   let lunge = 0, rise = 0, tilt = 0;
   const pT = u.poseT;
-  if (u.pose === 'punch'){
-    const k = clamp(pT / 0.17, 0, 1);
-    lunge = easeOut(k) * (gapToMonster * 0.72 + 40*S);
-    tilt = -0.05 * Math.sin(k * Math.PI);
-  } else if (u.pose === 'kick'){
-    const k = clamp(pT / 0.24, 0, 1);
-    lunge = easeOut(k) * (gapToMonster * 0.62 + 70*S);
-    rise = -Math.sin(k * Math.PI) * 52 * S;
-    tilt = 0.12 * Math.sin(k * Math.PI);
-  } else if (u.pose === 'wave'){
-    lunge = easeOut(clamp(pT / 0.2, 0, 1)) * 18 * S;
-  } else if (u.pose === 'fire'){
+  if (u.pose === 'fire'){
     lunge = 14 * S * easeOut(clamp(pT * 7, 0, 1));
   } else if (u.pose === 'hurt'){
     // 被击退：向后倒飞一小段再回位
@@ -4491,6 +4390,10 @@ function drawUltraman(){
     lunge = -Math.sin(k * Math.PI) * 42 * S;
     rise = -Math.sin(k * Math.PI) * 12 * S;
     tilt = Math.sin(k * Math.PI) * 0.22;
+  } else if (u.pose === 'runA' || u.pose === 'runB'){
+    // 跑动：身体前倾 + 小弹跳（9Hz 交替帧由 chaseUpdate 驱动），零新美术
+    tilt = -0.055;
+    rise = -Math.abs(Math.sin(t * 9)) * 5 * S;
   }
 
   ctx.translate(lunge, hop + rise);
@@ -4602,6 +4505,11 @@ function drawMonster(){
   const countering = G.state === 'counter' && G.counter;
   const attackShift = countering
     ? (G.counterShownX != null ? G.counterShownX - m.x : 0) : 0;
+  // 2026-12-14 追逐：跑动态只做两件事——两帧切换从 1.6Hz 提到 9Hz（和奥特曼同拍，读起来才是一对
+  // 在跑的人），再加前倾与弹跳。全部走 transform，零新美术、零新素材。
+  const running = CHASE_RUN.includes(G.state);
+  const runLift = running ? -Math.abs(Math.sin(t * 9)) * 6 * rs : 0;
+  const runTilt = running ? 0.06 : 0;
   const x = m.x + dodge + knockBack + attackShift + idleJitter + hitDx;
   const footY = L.monsterFoot;
 
@@ -4619,7 +4527,7 @@ function drawMonster(){
   const pxSize = (r * 2.05) / MON_W;
   const spriteW = MON_W * pxSize;
   const spriteH = MON_H * pxSize;
-  const frame = (Math.floor(G.t * 1.6) % 2) === 0 ? 0 : 1;
+  const frame = (Math.floor(G.t * (CHASE_RUN.includes(G.state) ? 9 : 1.6)) % 2) === 0 ? 0 : 1;
 
   const sq = clamp(m.squash, 0, 1.2);
   // RULING T11-1：m.scale（Boss 1.25）必须乘进渲染——旧写法只读 inflate，scale 是死数据，
@@ -4638,8 +4546,8 @@ function drawMonster(){
 
   ctx.save();
   // 以脚底为锚点向上绘制，受击时向后仰
-  ctx.translate(x, footY + bob + idleLift + hitLift - enragePivotFix);
-  ctx.rotate((m.tilt || 0) + (m.knock || 0) * 0.10 + idleTilt + hitTilt + enrageTiltA);
+  ctx.translate(x, footY + bob + idleLift + hitLift + runLift - enragePivotFix);
+  ctx.rotate((m.tilt || 0) + (m.knock || 0) * 0.10 + idleTilt + hitTilt + enrageTiltA + runTilt);
   ctx.scale(sc * wob * idleScale * hitScale * enrageWiden, sc / wob * idleScale * hitScale / enrageWiden);
   ctx.translate(0, -(m.squash || 0) * 8 * (r/100));
 
@@ -5617,43 +5525,78 @@ function drawCounter(){
   const c = G.counter;
   if (!c) return;
   const t = c.t;
-  const u = L.ultra;
+  const u = G.ultra;          // 追逐中的奥特曼位置，不是布局基准
 
   let lungeK = 0;
   if (t < c.windup) lungeK = -0.06 * (t / c.windup);
   else if (t < c.windup + c.dash) lungeK = easeOut((t - c.windup) / c.dash);
   else lungeK = 1 - easeOut(clamp((t - c.windup - c.dash) / c.recover, 0, 1));
 
-  const fromX = L.monsterHome.x;
-  const tx = u.x + L.monsterR * 1.5;
+  // 只往前探身 12%：怪兽是边跑边回头扔弹，不是扑到脸上——整段突进会把刚建立的空间感抵消掉。
+  const fromX = monsterShownX();
+  const tx = fromX - Math.max(0, fromX - u.x) * 0.12;
   G.counterShownX = lerp(fromX, tx, lungeK);
 
-  // 蓄力光
+  // 蓄力光（跟着移动中的怪兽，不是钉在出生点）
   if (t < c.windup){
     const k = t / c.windup;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const g = ctx.createRadialGradient(fromX, L.monsterFoot - L.monsterH*0.5, 0,
-                                       fromX, L.monsterFoot - L.monsterH*0.5, 90*S*k);
+    const cx0 = fromX, cy0 = L.monsterFoot - L.monsterH*0.5;
+    const g = ctx.createRadialGradient(cx0, cy0, 0, cx0, cy0, 90*S*k);
     g.addColorStop(0, 'rgba(255,90,90,'+(0.45*k)+')');
     g.addColorStop(1, 'rgba(255,90,90,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(fromX, L.monsterFoot - L.monsterH*0.5, 90*S*k, 0, TAU);
+    ctx.arc(cx0, cy0, 90*S*k, 0, TAU);
     ctx.fill();
     ctx.restore();
   }
+}
+
+// 能量弹：蓄力末脱手，正好在 counter.hitAt 落到奥特曼胸口。飞行方向是「从前往后扔」，
+// 所以拖尾靠怪兽那一侧更浓——孩子一眼能读出是它回头扔的东西砸中了自己。
+function drawCounterShot(){
+  const s = G.counterShot;
+  if (!s) return;
+  if (s.t < s.releaseAt) return;                 // 预备拍里弹还在手里，不许提前在空气里发光
+  const p = clamp((s.t - s.releaseAt) / (s.hitAt - s.releaseAt), 0, 1);
+  if (p >= 1) return;
+  const arc = (k) => lerp(s.y0, s.y1, k) - Math.sin(k * Math.PI) * 26 * S;
+  const r = 9 * S;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 1; i <= 3; i++){
+    const k = clamp(p - i * 0.055, 0, 1);
+    ctx.globalAlpha = 0.30 - i * 0.07;
+    ctx.fillStyle = '#ff6a7a';
+    ctx.beginPath();
+    ctx.arc(lerp(s.x0, s.x1, k), arc(k), r * (1 - i*0.22), 0, TAU);
+    ctx.fill();
+  }
+  const x = lerp(s.x0, s.x1, p), y = arc(p);
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r * 2.6);
+  g.addColorStop(0, '#ffffff');
+  g.addColorStop(0.4, '#ff8fa0');
+  g.addColorStop(1, 'rgba(255,90,110,0)');
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(x, y, r * 2.6, 0, TAU); ctx.fill();
+  ctx.restore();
 }
 
 function drawCounterFx(){
   const c = G.counter;
   if (!c) return;
   const t = c.t;
-  const u = L.ultra;
+  const u = G.ultra;          // 挨打的是追着跑的那个位置，不是布局基准
+  drawCounterShot();
   const hitX = u.x + 6*S, hitY = u.y - 118*S;
 
-  const dashT = clamp((t - c.windup) / (c.dash + 0.42), 0, 1);
-  if (t < c.windup || dashT >= 1) return;
+  // 命中特效挂到能量弹真正落地的那一刻（hitAt）：旧写法 windup 一结束就画斩痕，
+  // 于是弹还在半空、奥特曼已经开始挨打。
+  const dashT = clamp((t - c.hitAt) / (c.dash + 0.42), 0, 1);
+  if (!c.didHit || dashT >= 1) return;
 
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
@@ -5773,10 +5716,9 @@ function drawShieldFx(){
 function drawStrike(){
   const st = G.strike;
   if (!st) return;
-  const from = G.ultra.handWorld || { x: L.ultra.x, y: L.ultra.y - 100*S };
+  const from = G.ultra.handWorld || { x: G.ultra.x, y: G.ultra.y - 100*S };
   const hp = strikePoint();
   const heavy = G.combo >= 2 || G.gold;
-  const k = clamp(st.t / st.dur, 0, 1);
 
   if (st.kind === 'beam'){
     const p = clamp(st.t / st.hitAt, 0, 1);
@@ -5809,123 +5751,8 @@ function drawStrike(){
     ctx.restore();
   }
 
-  else if (st.kind === 'punch'){
-    const hand = G.ultra.handWorld || from;
-    const p = clamp(st.t / st.hitAt, 0, 1);
-    // 拖尾沿冲拳方向从拳头向后延伸
-    const tail = { x: hand.x - 92*S, y: hand.y + 10*S };
-    const shoulder = tail;
-    const fade = 1 - clamp((st.t - st.hitAt) / 0.14, 0, 1);
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    // 实心渐隐拖尾（沿手到目标）
-    const x0 = shoulder.x, y0 = shoulder.y, x1 = hand.x, y1 = hand.y;
-    const grad = ctx.createLinearGradient(x0, y0, x1, y1);
-    grad.addColorStop(0, 'rgba(255,255,255,0)');
-    grad.addColorStop(0.45, 'rgba(255,255,255,' + (0.30*fade) + ')');
-    grad.addColorStop(1, 'rgba(255,255,255,' + (0.55*fade) + ')');
-    ctx.strokeStyle = grad;
-    ctx.lineWidth = 16*S;
-    ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
-    ctx.globalAlpha = 0.85 * fade;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 5*S;
-    ctx.beginPath(); ctx.moveTo(lerp(x0,x1,0.35), lerp(y0,y1,0.35)); ctx.lineTo(x1, y1); ctx.stroke();
-    // 速度线
-    ctx.globalAlpha = 0.55 * fade;
-    ctx.lineWidth = 2.4*S;
-    for (let i = 1; i <= 3; i++){
-      const off = (i * 13 - 20) * S;
-      ctx.beginPath();
-      ctx.moveTo(lerp(x0,x1,0.55), lerp(y0,y1,0.55) + off*0.45);
-      ctx.lineTo(x1 + 10*S, y1 + off*0.55);
-      ctx.stroke();
-    }
-    // 冲击光点
-    ctx.globalAlpha = fade;
-    const fg = ctx.createRadialGradient(x1, y1, 0, x1, y1, 44*S);
-    fg.addColorStop(0, 'rgba(255,255,255,0.95)');
-    fg.addColorStop(0.4, st.color.mid);
-    fg.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = fg;
-    ctx.beginPath(); ctx.arc(x1, y1, 44*S, 0, TAU); ctx.fill();
-    ctx.restore();
-  }
-
-  else if (st.kind === 'kick'){
-    const p = clamp(st.t / st.hitAt, 0, 1);
-    const fade = 1 - clamp((st.t - st.hitAt) / 0.18, 0, 1);
-    const cx0 = from.x, cy0 = from.y + 40*S;
-    const cx1 = lerp(from.x, hp.x, 0.5), cy1 = hp.y - 190*S;
-    const cx2 = hp.x, cy2 = hp.y;
-    const bez = (q) => {
-      const a = (1-q)*(1-q), b = 2*(1-q)*q, c = q*q;
-      return { x: a*cx0 + b*cx1 + c*cx2, y: a*cy0 + b*cy1 + c*cy2 };
-    };
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    // 由粗到细的月牙（多层偏移）
-    const layers = [
-      { w: 34*S, a: 0.10, col: st.color.mid, off: 0 },
-      { w: 22*S, a: 0.20, col: st.color.mid, off: 0 },
-      { w: 12*S, a: 0.42, col: '#ffffff', off: 0 }
-    ];
-    for (const L of layers){
-      ctx.globalAlpha = L.a * fade;
-      ctx.strokeStyle = L.col;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      for (let i = 0; i <= 24; i++){
-        const q = (i/24)*p;
-        const pt = bez(q);
-        const taper = 0.25 + 0.75*Math.sin(Math.PI * Math.min(1, q*1.1));
-        ctx.lineWidth = L.w * taper;
-        if (i === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
-      }
-      ctx.stroke();
-    }
-    // 足尖爆光
-    const tip = bez(p);
-    ctx.globalAlpha = 1;
-    const tg2 = ctx.createRadialGradient(tip.x, tip.y, 0, tip.x, tip.y, 52*S);
-    tg2.addColorStop(0, 'rgba(255,255,255,0.95)');
-    tg2.addColorStop(0.35, st.color.mid);
-    tg2.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = tg2;
-    ctx.beginPath(); ctx.arc(tip.x, tip.y, 52*S, 0, TAU); ctx.fill();
-    ctx.restore();
-  }
-
-  else if (st.kind === 'wave'){
-    // 能量波：向前推进的月牙
-    const p = clamp(st.t / st.hitAt, 0, 1);
-    const wx = lerp(from.x, hp.x, easeOut(p));
-    const wy = lerp(from.y, hp.y, p);
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < 3; i++){
-      const off = i * 26 * S;
-      const scl = 1 - i*0.22;
-      ctx.globalAlpha = 0.85 - i*0.22;
-      ctx.strokeStyle = i === 0 ? '#ffffff' : st.color.mid;
-      ctx.lineWidth = (12 - i*3)*S;
-      ctx.beginPath();
-      ctx.ellipse(wx - off, wy, 30*S*scl, 76*S*scl, -0.15, -1.05, 1.05);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.ellipse(wx - off, wy, 30*S*scl, 76*S*scl, Math.PI - 0.15, -1.05, 1.05);
-      ctx.stroke();
-    }
-    const wg = ctx.createRadialGradient(wx, wy, 0, wx, wy, 70*S);
-    wg.addColorStop(0, 'rgba(255,255,255,0.5)');
-    wg.addColorStop(0.5, 'rgba(140,230,255,0.22)');
-    wg.addColorStop(1, 'rgba(140,230,255,0)');
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = wg;
-    ctx.beginPath(); ctx.arc(wx, wy, 70*S, 0, TAU); ctx.fill();
-    ctx.restore();
-  }
+  // 2026-12-14 追逐改造：拳/踢/能量波三段近战演出随招式一起删除。
+  // 隔着半屏「冲拳拖尾」在这一版里永远不会发生，留着就是没人会读的死分支。
 }
 
 function fitFontSize(text, maxW, baseSize, weight){
@@ -7721,7 +7548,7 @@ function update(dt, realDt){
   const u = G.ultra;
   u.poseT += realDt;
   u.glow = Math.max(0, u.glow - realDt*3.2);
-  if ((u.pose === 'fire' || u.pose === 'punch' || u.pose === 'kick' || u.pose === 'wave') && u.poseT > 0.52) { u.pose = 'idle'; u.poseT = 0; }
+  if (u.pose === 'fire' && u.poseT > 0.52) { u.pose = 'idle'; u.poseT = 0; }   // 近战三式已删
   if (u.pose === 'victory' && G.state !== 'cheer' && G.state !== 'clear' && G.state !== 'defeat') { u.pose = 'idle'; u.poseT = 0; }
   // hurt 之前没有复位条件，答错一次后会永久卡在被打姿势
   if (u.pose === 'hurt' && G.state !== 'counter' && u.poseT > 0.7) { u.pose = 'idle'; u.poseT = 0; }
@@ -7771,6 +7598,17 @@ function update(dt, realDt){
   if (G.state === 'counter' && G.counter){
     const c = G.counter;
     c.t += realDt;
+    if (G.counterShot){
+      const cs = G.counterShot;
+      cs.t += realDt;
+      // 脱手帧重取两端：预备拍里怪兽被橡皮筋送出去、奥特曼还在往前追，
+      // 沿用 t=0 的快照就是「从空气里扔出一颗砸向空气的弹」。
+      if (!cs.released && c.t >= cs.releaseAt){
+        cs.released = true;
+        const o = monsterHand(), h = heroChest();
+        cs.x0 = o.x; cs.y0 = o.y; cs.x1 = h.x; cs.y1 = h.y;
+      }
+    }
     if (!c.didHit && c.t >= c.hitAt){
       c.didHit = true;
       monsterCounterHit();
@@ -7778,6 +7616,7 @@ function update(dt, realDt){
     if (c.t >= c.windup + c.dash + c.recover){
       G.counter = null;
       G.counterShownX = null;
+      G.counterShot = null;
       if (G.hp <= 0){
         beginRemedy();
       } else {
@@ -7940,6 +7779,10 @@ function update(dt, realDt){
       break;
     }
   }
+
+  // 橡皮筋追逐是双方位置与战斗世界滚动的唯一写入点，放在状态机之后：
+  // intro 的飞入、advance 的跑位先按各自编排算完，chaseUpdate 对这两个状态不插手。
+  chaseUpdate(realDt);
 }
 
 function render(){
@@ -7949,7 +7792,8 @@ function render(){
   if (sh > 0.3) ctx.translate(rand(-sh, sh), rand(-sh, sh) * 0.75);
   if (G.punchZoom > 0.0005){
     const z = 1 + G.punchZoom;
-    const fx = L.monsterHome.x, fy = L.monsterFoot - L.monsterH*0.5;
+    // 聚焦必须跟着移动中的怪兽，否则橡皮筋拉着时是"对着出生点放大"
+    const fx = monsterShownX(), fy = L.monsterFoot - L.monsterH*0.5;
     ctx.translate(fx, fy);
     ctx.scale(z, z);
     ctx.translate(-fx, -fy);
