@@ -2559,6 +2559,9 @@ const Pron = (() => {
 const BASE_MAX_HP = 3;
 const GENTLE_MAX_HP = 5;   // 教师面板「温柔模式」：只加血，不多给一面盾
 const SHIELD_DUR = 0.8;    // 演出时长：够看清"挡住了"，又短于反击余韵 0.9s，不会盖住下一题
+// 2026-12-14 被打败：命中在 0.58s、反击收势在 1.48s，所以自命中起还剩 0.9s。
+// 屏幕字取满这 0.9s —— 正好贴着倒下的奥特曼说完，补救页一开就已经收干净，不与 "LET'S REVIEW" 叠字。
+const DEFEAT_DUR = 0.9;
 function runMaxHp(gentle){ return gentle ? GENTLE_MAX_HP : BASE_MAX_HP; }
 function shieldSaves(hp, left){ return left > 0 && hp === 1; }
 // 盾的椭圆骑在奥特曼胸口、朝怪兽一侧探出。硬约束是整块留在战斗带内：
@@ -2644,6 +2647,9 @@ const G = {
   // 都是纯表现字段：不参与答题判定，也不进 localStorage。
   shieldLeft: 0,
   shieldFx: null,
+  // 2026-12-14 被打败的中文屏幕字 { t, line }：只在掉最后一颗心那一刻挂上。
+  // 与 shieldFx 同为纯表现字段——不参与答题判定、不进 localStorage、不改补救流程。
+  defeatFx: null,
   // 教师面板「温柔模式」的界面镜像，真源是 Store.settings.gentleOn（开局按它定 maxHp）。
   gentleOn: false,
   hurtT: 0,
@@ -3001,6 +3007,7 @@ function startGame(){
   G.hp = G.maxHp;
   G.shieldLeft = 1;
   G.shieldFx = null;
+  G.defeatFx = null;
   G.hurtT = 0;
   G.counter = null;
   G.counterShownX = null;
@@ -3570,6 +3577,7 @@ function restartGame(){
   G.hp = G.maxHp;
   G.shieldLeft = 1;
   G.shieldFx = null;
+  G.defeatFx = null;
   G.hurtT = 0;
   G.counter = null;
   G.counterShownX = null;
@@ -3940,7 +3948,14 @@ function monsterCounterHit(){
   G.particles.push({ kind:'shock', x: ux, y: uy, life: 0.3, max: 0.3, r0: 10*S, r1: 150*S, color:'#ff8090' });
   G.ultra.pose = 'hurt';
   G.ultra.poseT = 0;
-  if (G.soundOn) Pron.say('Ouch!', 'en-US', { rate: 0.9, pitch: 1.25 });
+  // 2026-12-14 被打败：掉最后一颗心的这一下不再喊疼，改报"被打败了"。
+  // 不叠两句是刻意的：Pron.say 默认先 stop()，'Ouch!' 与失败语叠着说只会互相掐成半句；
+  // 而"好疼"和"这一局输了"对孩子是两件事，同一拍只该留下一件。
+  // 中文屏幕字服务陪玩的大人——台词本身保持英文，与全游戏的美音管线同一条通道。
+  if (G.hp <= 0){
+    G.defeatFx = { t: 0, line: '奥特曼被打败了!' };
+    if (G.soundOn) Pron.say('Oh no! You got beat!', 'en-US', { rate: 0.86, pitch: 1.1 });
+  } else if (G.soundOn) Pron.say('Ouch!', 'en-US', { rate: 0.9, pitch: 1.25 });
 }
 
 function spawnConfetti(n){
@@ -5712,6 +5727,46 @@ function drawShieldFx(){
   ctx.restore();
 }
 
+
+// 2026-12-14 被打败的中文屏幕字几何。三条硬约束与护盾文字同源：
+// 上不压 HUD 心带（血量必须一直读得到）、下不压单词卡带（单词永远是画面里最亮的一块）、
+// 左右不出屏。L.hearts 由 drawHud 发布，所以本函数必须在 drawHud 之后调用。
+function defeatLineLayout(s){
+  const u = G.ultra;
+  const spriteH = ULTRA_H * L.ultraS;
+  const hb = (L.hearts || []).reduce((m, r) => Math.max(m, r.y + r.h), 0);
+  const ct = (L.options && L.options[0]) ? L.options[0].y : H;
+  const y = clamp(u.y - spriteH - 18*s, hb + 16*s, Math.max(hb + 16*s, ct - 16*s));
+  return { x: clamp(u.x, W * 0.22, W * 0.78), y, heartsBottom: hb, cardsTop: ct };
+}
+
+function drawDefeatFx(){
+  const f = G.defeatFx;
+  if (!f) return;
+  const s = S;
+  const a = Math.min(clamp(f.t / 0.12, 0, 1), clamp((DEFEAT_DUR - f.t) / 0.2, 0, 1));
+  if (a <= 0) return;
+  const p = defeatLineLayout(s);
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  // fitZh 的地板：中文只给陪玩的大人看，画成 7px 等于没画，装不下就整行不画（语音已经说了）
+  const size = fitZh(f.line, W * 0.72, Math.min(26*s, W * 0.062), 11);
+  if (size){
+    ctx.font = `800 ${size}px ${FONT}`;
+    // 中心点必须按**实测字宽**收口：奥特曼贴在左带（0.19W），只夹锚点不夹半宽的话，
+    // 8 个中文字在 360 宽上左缘只剩 6px，随时会被安全区或圆角切掉半个字。
+    const half = ctx.measureText(f.line).width / 2;
+    const x = clamp(p.x, half + 6*s, W - half - 6*s);
+    ctx.lineWidth = Math.max(3, size * 0.18);
+    ctx.strokeStyle = 'rgba(70,12,24,0.78)';
+    ctx.strokeText(f.line, x, p.y);
+    ctx.fillStyle = '#ffd9dd';
+    ctx.fillText(f.line, x, p.y);
+  }
+  ctx.restore();
+}
 
 function drawStrike(){
   const st = G.strike;
@@ -7640,6 +7695,13 @@ function update(dt, realDt){
     if (G.shieldFx.t >= SHIELD_DUR) G.shieldFx = null;
   }
 
+  // 2026-12-14 被打败屏幕字：与盾同源的定时自清。挂在 switch 之外，所以进补救页后照样收，
+  // 不会因为状态切走就把一行红字永久留在屏幕上。
+  if (G.defeatFx){
+    G.defeatFx.t += realDt;
+    if (G.defeatFx.t >= DEFEAT_DUR) G.defeatFx = null;
+  }
+
   G.hurtT = Math.max(0, G.hurtT - realDt * 1.6);
   G.atkFlash = Math.max(0, G.atkFlash - realDt * 3);
 
@@ -7857,6 +7919,8 @@ function render(){
   if (showBattle) drawOptions();
   if (showBattle) drawBadge();
   if (showHud) drawHud();
+  // 必须在 drawHud 之后：屏幕字要躲开刚发布的心带；也必须在暗角之后，否则红字会被氛围层压暗
+  if (G.defeatFx) drawDefeatFx();
   if (G.state === 'meet') drawMeet();
 
   if (G.state === 'title') drawTitle();

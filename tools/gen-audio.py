@@ -24,6 +24,9 @@ CONCURRENCY = 4
 # 否则 slug 对不上 → Pron 记 miss 并永久降级到浏览器 TTS（混声）。
 PHRASES = [
     "Great job!", "Oh no! Try again!", "Oops, try again!", "Ouch!",
+    # 2026-12-14 被打败台词：掉最后一颗心那一刻说这句（替代 Ouch!，见 tests/defeat-voice.test.js）。
+    # 文本必须与 index.html 里 Pron.say 的入参逐字一致，否则 slug 对不上 → 永久混声。
+    "Oh no! You got beat!",
     "Golden beam unlocked!", "Awesome!", "Level clear!", "You did it!",
     "Great review!",
     "Great job, Bobby!", "Level clear, Bobby!", "You did it, Bobby!", "Great review, Bobby!",
