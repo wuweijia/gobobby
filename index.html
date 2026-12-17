@@ -2585,6 +2585,57 @@ function teacherListFit(ph, s, entryCount, extraRows){
   return { rowH, maxRows: Math.max(0, Math.floor((ph - 302*s - extraRows) / rowH)) };
 }
 
+// ── 2026-12-17 怪兽血条（用户需求「怪兽的血条不明显」）─────────────────────────
+// 旧画法是头顶三个 5.5*s 半径的白点：360 宽的手机上直径只有 7.7px（同屏玩家心 23.1px），
+// 空槽还是纯白压在浅蓝天空渐变上。更糟的是段数写死 3，而 Boss 有 4 格血（:3027），
+// 于是 Boss 满血与掉完第一格画面一模一样；锚点又没乘 m.scale，红点直接画在它脑门上。
+// 这里改成跟着 hpMax 的分格血条：段数=血量、深井+亮描边、可读尺寸地板。
+// 判据全部走纯函数（与 shieldLayout/hudHeartsLayout 同套路）：沙箱不建模 transform，
+// rr()+clip() 的落点也只能由这里唯一发布，否则测试只能重述一遍公式。
+const HPBAR_MIN_H = 11;      // 高度地板：低于这个值在手机上就是一根线
+const HPBAR_MAX_H = 18;
+const HPBAR_MIN_W = 96;      // 宽度地板：与怪兽实宽无关，窄屏也必须有 96px 的可点读面积
+const HPBAR_MAX_WK = 0.46;   // 但绝不超过屏宽 46%——单词卡得是画面里最大最亮的那一块
+const HPBAR_GAP = 8;         // 与下方内容（头顶/单词卡）的间距
+const HPBAR_TOP_K = 3;       // 与 L.battleTop 的最小距离：之上是心形带与连击槽
+const HP_WELL = 'rgba(26,36,56,0.5)';   // 空槽井色：浅天空与暗氛围层上都读得出
+
+// 怪兽**缩放后**的真实头顶：旧锚点用不带 m.scale 的 L.monsterH，Boss（×1.25）就把 UI 压进精灵里。
+function monsterHeadTop(m){
+  return L.monsterFoot - L.monsterH * ((m && m.scale) || 1);
+}
+
+// stackTop = 血条下方那块东西的顶边：出题拍是头顶，揭示拍是单词卡顶。
+// 返回 null 表示「这段空气塞不下」——调用方必须让位，绝不能为了画血条去遮单词或压 HUD。
+function monsterHpLayout(s, m, stackTop){
+  if (!m || !L.monsterR || !(stackTop > 0)) return null;
+  const n = Math.max(1, Math.round(m.hpMax) || 0);
+  const bodyW = L.monsterR * 2.05 * (m.scale || 1);
+  const w = Math.min(Math.max(bodyW * 0.62, HPBAR_MIN_W), W * HPBAR_MAX_WK);
+  const lo = L.battleTop + HPBAR_TOP_K * s;
+  const room = stackTop - lo;
+  if (room <= 0) return null;
+  // 极限矮横屏（900×300 这类）头顶之上只有十几像素：先让高度，让到地板以下就干脆不画
+  const h = clamp(Math.min(w * 0.15, Math.max(room - 10*s, HPBAR_MIN_H)), HPBAR_MIN_H, HPBAR_MAX_H);
+  const y = stackTop - HPBAR_GAP * s - h;
+  if (y < lo) return null;
+  const pad = Math.max(1.5, 2*s);
+  const segGap = Math.max(2, 3*s);
+  const segW = (w - pad*2 - segGap*(n-1)) / n;
+  if (!(segW >= 4)) return null;
+  // 横向夹取：追逐会把 m.x 推到 monsterHome ±CHASE_MAX*W，血条不能跟着出屏
+  const cx = clamp(m.x, w/2 + 6*s, W - w/2 - 6*s);
+  const shown = (typeof m.hpShown === 'number') ? m.hpShown : m.hp;
+  const segs = [];
+  for (let i = 0; i < n; i++){
+    segs.push({
+      x: cx - w/2 + pad + i*(segW + segGap), y: y + pad, w: segW, h: h - pad*2,
+      fill: clamp(shown - i, 0, 1),      // 1=满格 0=空槽，(0,1)=正在滑落
+    });
+  }
+  return { n, x: cx - w/2, y, w, h, bottom: y + h, cx, r: h/2, pad, segGap, segW, segs };
+}
+
 const G = {
   state: 'title',
   t: 0,
@@ -3088,6 +3139,9 @@ function startRound(){
     // §P1-1 暴走阈值的分母：开局血量。hp 会随词池收缩（RULING T11-3），所以判据必须记实际初值，
     // 不能写死 4，也不能拿 words.length 反推。
     hpMax: Math.min(take, words.length),
+    // 血条读数（2026-12-17）：向 hp 平滑收敛的显示值，纯表现字段。hp 才是真源——
+    // 判定、星级、暴走阈值一律读 hp/hpMax，绝不允许改读它。
+    hpShown: Math.min(take, words.length),
     pal, palIdx, phase: rand(0,TAU),
     type: monsterTypeForRound(G.levelIdx, G.roundNo),
     x: W + 240, y: L.monsterHome.y,
@@ -4631,6 +4685,47 @@ function drawSpeakerIcon(cx, cy, r, color){
   ctx.restore();
 }
 
+// 血条本体：井 → 亮描边 → 逐格填充。每格是独立的圆角仓，所以三格还是四格都能一眼数清
+// （连续填充条对 5 岁孩子不可数，这是它比"标准血条"更适合这里的原因）。
+function drawMonsterHp(stackTop){
+  const lay = monsterHpLayout(S, G.monster, stackTop);
+  if (!lay) return;
+  const s = S;
+  ctx.save();
+  ctx.shadowColor = 'rgba(18,40,66,0.30)';
+  ctx.shadowBlur = 10*s;
+  ctx.shadowOffsetY = 3*s;
+  rr(lay.x, lay.y, lay.w, lay.h, lay.r);
+  ctx.fillStyle = HP_WELL;
+  ctx.fill();
+  ctx.restore();
+  rr(lay.x, lay.y, lay.w, lay.h, lay.r);
+  ctx.lineWidth = Math.max(1.6, 2*s);
+  ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+  ctx.stroke();
+  for (const seg of lay.segs){
+    if (seg.fill <= 0.001) continue;
+    const fw = seg.w * seg.fill;
+    ctx.save();
+    rr(seg.x, seg.y, seg.w, seg.h, seg.h/2);
+    ctx.clip();
+    const g = ctx.createLinearGradient(0, seg.y, 0, seg.y + seg.h);
+    g.addColorStop(0, '#ff9d5c');
+    g.addColorStop(1, '#ff2f4e');
+    ctx.fillStyle = g;
+    ctx.fillRect(seg.x, seg.y, fw, seg.h);
+    if (seg.fill < 0.999){
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = '#fff0a8';
+      ctx.fillRect(seg.x + fw, seg.y, seg.w - fw, seg.h);
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.34)';
+    ctx.fillRect(seg.x, seg.y, fw, Math.max(1.5, seg.h * 0.28));
+    ctx.restore();
+  }
+}
+
 function drawBadge(){
   const m = G.monster;
   const q = G.question;
@@ -4682,17 +4777,9 @@ function drawBadge(){
 
     L.listen = { x, y, w, h };
 
-    const pipR = 5.5*s, pipGap = 16*s, pipY = y - 15*s;
-    for (let i=0; i<3; i++){
-      const px = cx - pipGap + i*pipGap;
-      const alive = i < m.hp;
-      ctx.save();
-      ctx.shadowColor = 'rgba(30,60,90,0.25)';
-      ctx.shadowBlur = 4*s;
-      circle(px, pipY, pipR, alive ? '#ff5f6d' : 'rgba(255,255,255,0.85)');
-      ctx.restore();
-      circle(px, pipY, pipR*0.42, alive ? 'rgba(255,255,255,0.55)' : 'rgba(160,180,200,0.35)');
-    }
+    // 血条骑在单词卡上方。两者抢的是同一段空气，塞不下时 monsterHpLayout 返回 null 直接让位——
+    // 揭示拍只有 0.66s，单词必须是画面里最亮最大的一块，血条可以为它消失。
+    drawMonsterHp(y);
   } else {
     // 出题态的发音入口（2026-12-09 用户裁定）：不再悬在怪兽头顶，改放三张卡正上方居中。
     // 锚点取卡片顶而不是 optTop——矮横屏（740x360）optTop 到卡片顶只有 32px，锚 optTop
@@ -4734,18 +4821,10 @@ function drawBadge(){
     const hitTop = cy2 - hr;
     L.listen = { x: cx2 - hr, y: hitTop, w: hr*2, h: Math.min(cardTop - 1, cy2 + hr) - hitTop };
 
-    // HP 红点仍归怪兽：喇叭下到卡片带了，血量不能跟着下去，锚回头顶原处
-    const pipR = 5.5*s, pipGap = 16*s, pipY = badgeBottom - 8*s;
-    for (let i=0; i<3; i++){
-      const px = cx - pipGap + i*pipGap;
-      const alive = i < m.hp;
-      ctx.save();
-      ctx.shadowColor = 'rgba(30,60,90,0.25)';
-      ctx.shadowBlur = 4*s;
-      circle(px, pipY, pipR, alive ? '#ff5f6d' : 'rgba(255,255,255,0.85)');
-      ctx.restore();
-      circle(px, pipY, pipR*0.42, alive ? 'rgba(255,255,255,0.55)' : 'rgba(160,180,200,0.35)');
-    }
+    // HP 读数仍归怪兽。喇叭下到卡片带了，血量不能跟着下去，锚点回头顶。
+    // 这里必须用 monsterHeadTop(m) 而不是 badgeBottom。后者不乘 m.scale，
+    // Boss 的 1.25 倍体型会把整条血条按进它自己脑门里。
+    drawMonsterHp(monsterHeadTop(m));
   }
 
   ctx.textAlign = 'left';
@@ -7700,6 +7779,14 @@ function update(dt, realDt){
   if (G.defeatFx){
     G.defeatFx.t += realDt;
     if (G.defeatFx.t >= DEFEAT_DUR) G.defeatFx = null;
+  }
+
+  // 血条滑落（2026-12-17）：hp 是唯一真源，hpShown 只是追上去的那根亮尾巴。
+  // 只降不升由构造保证（hp 只会 -= ），所以不需要下限夹取；怪兽换掉时随对象一起重建。
+  if (G.monster && G.monster.hpShown !== G.monster.hp){
+    const dm = G.monster;
+    dm.hpShown += (dm.hp - dm.hpShown) * Math.min(1, realDt * 6);
+    if (Math.abs(dm.hpShown - dm.hp) < 0.01) dm.hpShown = dm.hp;
   }
 
   G.hurtT = Math.max(0, G.hurtT - realDt * 1.6);
