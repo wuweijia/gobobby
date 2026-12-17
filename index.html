@@ -2600,6 +2600,21 @@ const HPBAR_GAP = 8;         // 与下方内容（头顶/单词卡）的间距
 const HPBAR_TOP_K = 3;       // 与 L.battleTop 的最小距离：之上是心形带与连击槽
 const HP_WELL = 'rgba(26,36,56,0.5)';   // 空槽井色：浅天空与暗氛围层上都读得出
 
+// ── 2026-12-17 复习的回忆怪兽（用户需求「review 模式 没有怪兽 只有奥特曼 看起来很奇怪」）──
+// 复习把 G.monster 置 null，可 render 里的奥特曼照画不误，tensionTarget('play') 又仍是 1，
+// 于是满屏战斗氛围对着一个空坑位。这里不复活真怪兽（战斗里五处 if (!m) 守卫、伤害、反击、
+// 星级、暴走全靠"复习没有怪兽"成立），而是立一只同构的假对手：字段与怪兽一一对应，
+// 所以呼吸、受击白闪、血条几何全部复用；判定链路看不见它，伤害永远是 0。
+const GHOST_A = 0.62;        // 稳态透明度：读得出"对面有个东西"，又明显淡于不透明的真怪兽
+const GHOST_GONE = 0.55;     // 组末淡出时长（秒）
+const GHOST_PAL = 5;         // PALETTES[5] 冷蓝紫。固定色，绝不占用跨局解锁池（否则会污染收集）
+// g.gone 为 null 表示"还没开始消散"，数字是消散进行到第几秒。导出给测试：透明度画不出来，
+// 只能问这个唯一真源，否则"半透明"这条契约就只能靠刮 alphaLog 猜。
+function ghostAlpha(g){
+  if (!g) return 0;
+  return GHOST_A * clamp(1 - (g.gone || 0) / GHOST_GONE, 0, 1);
+}
+
 // 怪兽**缩放后**的真实头顶：旧锚点用不带 m.scale 的 L.monsterH，Boss（×1.25）就把 UI 压进精灵里。
 function monsterHeadTop(m){
   return L.monsterFoot - L.monsterH * ((m && m.scale) || 1);
@@ -2674,6 +2689,9 @@ const G = {
   chase: { d: 0, to: 0 },
   counterShot: null,
   monster: null,
+  // 复习的回忆怪兽（2026-12-17）：只在 review 模式存在，与 monster 永不同时非空。
+  // 单列一个字段而不是复用 monster，是为了让战斗那五处 if (!monster) 守卫一个字都不用改。
+  ghost: null,
   question: null,
   // 战斗答对时展示的例句（Task 3）：wordSentence 写好整句、无 sent 则 null；出题即清。
   sentenceText: null,
@@ -3118,6 +3136,7 @@ function startRound(){
   G.sentenceText = null;   // Task 3：intro 走位期 drawOptions 也在画，不清就残留上一只的句子
   G.round = null;   // 新怪兽 → 新 Round Runner（ask() 里懒建，整只怪兽共享，combo/错题数跨题累积）
   G.review = null;  // 教师面板切关等旁路也从这里过：任何战斗回合开始都终结复习会话
+  G.ghost = null;   // 同上（2026-12-17）：真怪兽进场前掐掉复习留下的回忆怪兽，别让它缠着战斗
   G.options = [];
   G.beam = null;
   // T10 Minor-4：新怪兽一律掐掉上一只残留的攻击描述。当前分支没有可达的"陈旧 strike"
@@ -3682,6 +3701,7 @@ function exitToSelect(){
   G.collection = false;
   G.collPanel = null; G.collClose = null; G.collRects = []; G.collTabs = []; G.collSticker = null; G.collTab = 'grow';
   G.monster = null;
+  G.ghost = null;   // 复习的假对手也归地图态清理（2026-12-17）：回地图后场地上不该留东西
   // 终审：跨局的战斗呈现态一并清掉。重进战斗全靠 startGame/startRound 归零才不可观测，
   // 但兄弟字段都是刻意 scrub 过的，星星/连击残留不该留给下一个模式的入口。
   G.round = null;
@@ -3800,6 +3820,7 @@ function startNextLevel(){
 function startReview(){
   AudioFX.resume();
   Speech.unlock();
+  G.ghost = null;   // 每次进复习都从"场地上没有东西"起步：空会话分支不会重建它
   const due = Store.dueWords(12);
   // 无到期词：置 done 的空会话，分派门（!done）保证不会劫持任何作答
   if (!due.length){ G.review = { queue: [], done: true }; return; }
@@ -3812,10 +3833,29 @@ function startReview(){
   startReviewGroup();
 }
 
+// 回忆怪兽（2026-12-17）：只带 drawMonster 与 monsterHpLayout 真会读的字段，所以绘制与血条
+// 整条链路复用，不新增一行美术。hpMax 取本组真实词数——复习按 3 个一组切，尾组只剩 1～2 词是
+// 常态，写死 3 就重演 Boss 那个坑。造型按组轮换（同一趟复习三只长得不一样），配色钉死 GHOST_PAL：
+// 绝不从跨局解锁池取，否则"看了一眼回忆怪兽"会被算成一次配色解锁。
+function spawnReviewGhost(){
+  const rv = G.review;
+  const words = (rv && rv.queue[rv.groupIdx]) || [];
+  const n = Math.max(1, words.length);
+  G.ghost = {
+    ghost: true, boss: false,
+    hp: n, hpMax: n, hpShown: n,
+    type: monsterTypeForRound(G.levelIdx, rv.groupIdx + 1), palIdx: GHOST_PAL,
+    phase: rand(0, TAU), x: L.monsterHome.x, scale: 1,
+    squash: 0, knock: 0, flash: 0, white: 0, inflate: 1, move: null, enrageK: 0, tilt: 0,
+    gone: null,
+  };
+}
+
 // 一组 = 3 词一个 Round Runner；组间换内核，组内出题只走 reviewAsk
 function startReviewGroup(){
   G.round = makeRound({ words: G.review.queue[G.review.groupIdx], mode:'review' });
   G.level = LEVELS[0];
+  spawnReviewGhost();   // 换组即换脸：新组满血重建，不把上一组的残血带过来
   reviewAsk();
 }
 
@@ -3842,6 +3882,10 @@ function reviewAnswer(opt){
     G.options.forEach(o => { if (!o.correct) o.state = 'dim'; });
     if (G.soundOn) Pron.say(G.question.word.w, 'en-US', { rate:0.8, pitch:1.05 });
     G.review.stickers++;
+    // 破一格（2026-12-17 回忆怪兽）：与贴纸同一个触发点，所以"数得过来的格子"和"落册的贴纸"
+    // 永远一一对应。白闪与后仰复用真怪兽那套受击动效，零新美术。
+    // 只写 G.ghost：G.monster 恒 null，伤害链路、反击、星级一概看不见这只假对手。
+    if (G.ghost && G.ghost.hp > 0){ G.ghost.hp--; G.ghost.flash = 1; G.ghost.knock = 1; }
     // §P1-3：会话计数只管这一趟的读数，落册才是跨局的收集物（答错不到这里，所以贴纸=答对数）。
     Store.addReviewSticker(G.question.word.w);
     if (res.next.done) finishReviewGroup();
@@ -3859,6 +3903,9 @@ function finishReviewGroup(){
   rv.groupIdx++;
   if (rv.groupIdx >= rv.queue.length){
     rv.done = true;
+    // 组末消散（2026-12-17）：整轮打完这只假对手要像被打倒那样淡出去，
+    // 而不是跟题面一起一帧消失——最后那一格的"打完"需要一个收尾。
+    if (G.ghost) G.ghost.gone = 0;
     G.question = null; G.options = [];
     G.state = 'reviewDone';
     refreshDueCount(true);   // 复习结束会顺延这些词的 due：缓存立刻跟上
@@ -4535,8 +4582,9 @@ function drawUltraman(){
   return { handX, handY };
 }
 
-function drawMonster(){
-  const m = G.monster;
+// 参数化（2026-12-17）：复习的回忆怪兽复用这一整套动效，但传进来的是 G.ghost。
+// 战斗侧仍由 render 传 G.monster，两边的 null 守卫原样保留。
+function drawMonster(m){
   if (!m) return;
   const r = L.monsterR;
   const t = G.t;
@@ -4585,8 +4633,10 @@ function drawMonster(){
   // 地面阴影（固定在地面，随身体横向移动）——Task 11：Boss 的影子跟体型同倍加宽，
   // 但只吃静态 scale，不吃 inflate/squash（打击挤压动画不该晃影子）。
   const msc = m.scale || 1;
+  // 回忆怪兽的透明度只在这里生效：影子与身体同倍淡出，消散时不会出现"影子留着人走了"
+  const ga = m.ghost ? ghostAlpha(m) : 1;
   ctx.save();
-  ctx.globalAlpha = 0.22;
+  ctx.globalAlpha = 0.22 * ga;
   ctx.fillStyle = '#1e3a2a';
   ctx.beginPath();
   ctx.ellipse(x - r*0.08, footY - r*0.035, r*0.80*msc, r*0.085*msc, 0, 0, TAU);
@@ -4625,7 +4675,7 @@ function drawMonster(){
 
   const spr = monsterSprite(m.type, m.palIdx || 0, frame);
   ctx.imageSmoothingEnabled = false;
-  ctx.globalAlpha = 1 - (m.white || 0) * 0.85;
+  ctx.globalAlpha = (1 - (m.white || 0) * 0.85) * ga;
   ctx.drawImage(spr.canvas, Math.round(originX), Math.round(originY),
                 Math.round(spriteW), Math.round(spriteH));
   ctx.globalAlpha = 1;
@@ -4687,11 +4737,16 @@ function drawSpeakerIcon(cx, cy, r, color){
 
 // 血条本体：井 → 亮描边 → 逐格填充。每格是独立的圆角仓，所以三格还是四格都能一眼数清
 // （连续填充条对 5 岁孩子不可数，这是它比"标准血条"更适合这里的原因）。
-function drawMonsterHp(stackTop){
-  const lay = monsterHpLayout(S, G.monster, stackTop);
+// 第二个参数是宿主（2026-12-17）：复习的回忆怪兽把同一条几何判据借过去用，格数就是它的词数。
+function drawMonsterHp(stackTop, m){
+  const sub = m || G.monster;
+  const lay = monsterHpLayout(S, sub, stackTop);
   if (!lay) return;
   const s = S;
+  const ga = sub.ghost ? ghostAlpha(sub) : 1;
   ctx.save();
+  // 回忆怪兽的血条跟身体一起淡，消散时不会出现"人走了血条还挂着"
+  ctx.globalAlpha = ga;
   ctx.shadowColor = 'rgba(18,40,66,0.30)';
   ctx.shadowBlur = 10*s;
   ctx.shadowOffsetY = 3*s;
@@ -4715,15 +4770,26 @@ function drawMonsterHp(stackTop){
     ctx.fillStyle = g;
     ctx.fillRect(seg.x, seg.y, fw, seg.h);
     if (seg.fill < 0.999){
-      ctx.globalAlpha = 0.55;
+      ctx.globalAlpha = ga * 0.55;
       ctx.fillStyle = '#fff0a8';
       ctx.fillRect(seg.x + fw, seg.y, seg.w - fw, seg.h);
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = ga;
     }
     ctx.fillStyle = 'rgba(255,255,255,0.34)';
     ctx.fillRect(seg.x, seg.y, fw, Math.max(1.5, seg.h * 0.28));
     ctx.restore();
   }
+  ctx.restore();
+}
+
+// 复习场地里那只假对手（2026-12-17）：真怪兽在复习恒为 null，所以两者永不同时出现。
+// 它直接借用 drawMonster 的全部动效与 monsterHpLayout 的全部几何判据，格数就是本组的词数。
+function drawReviewGhost(){
+  const gh = G.ghost;
+  if (!gh) return;
+  drawMonster(gh);
+  // 消散那一拍不再画血条：格子早已见底，再挂一条空槽只会压在复习结束页上
+  if (gh.gone === null) drawMonsterHp(monsterHeadTop(gh), gh);
 }
 
 function drawBadge(){
@@ -7783,10 +7849,27 @@ function update(dt, realDt){
 
   // 血条滑落（2026-12-17）：hp 是唯一真源，hpShown 只是追上去的那根亮尾巴。
   // 只降不升由构造保证（hp 只会 -= ），所以不需要下限夹取；怪兽换掉时随对象一起重建。
-  if (G.monster && G.monster.hpShown !== G.monster.hp){
-    const dm = G.monster;
-    dm.hpShown += (dm.hp - dm.hpShown) * Math.min(1, realDt * 6);
-    if (Math.abs(dm.hpShown - dm.hp) < 0.01) dm.hpShown = dm.hp;
+  // 回忆怪兽同构，所以共用这条插值。typeof 守卫不能省：boss/star 那批用例直接手搓
+  // G.monster = { boss:true }，没有 hpShown 字段，拿 undefined 参与运算会被刷成 NaN。
+  for (const dm of [G.monster, G.ghost]){
+    if (dm && typeof dm.hpShown === 'number' && dm.hpShown !== dm.hp){
+      dm.hpShown += (dm.hp - dm.hpShown) * Math.min(1, realDt * 6);
+      if (Math.abs(dm.hpShown - dm.hp) < 0.01) dm.hpShown = dm.hp;
+    }
+  }
+
+  // 回忆怪兽的表现字段自转（2026-12-17）：白闪/后仰/前倾复用真怪兽同一套衰减系数，
+  // gone 计时到点就把这只假对手整个摘掉，否则它会一直飘在复习结束页上。
+  if (G.ghost){
+    const gh = G.ghost;
+    gh.squash += (0 - gh.squash) * Math.min(1, realDt*11);
+    gh.knock += (0 - gh.knock) * Math.min(1, realDt*9);
+    gh.flash = Math.max(0, gh.flash - realDt*4.5);
+    gh.tilt += (0 - gh.tilt) * Math.min(1, realDt*7);
+    if (typeof gh.gone === 'number'){
+      gh.gone += realDt;
+      if (gh.gone >= GHOST_GONE) G.ghost = null;
+    }
   }
 
   G.hurtT = Math.max(0, G.hurtT - realDt * 1.6);
@@ -7952,7 +8035,8 @@ function render(){
   if (G.state !== 'gameover') drawParticles();
   if (G.state !== 'gameover'){
     if (G.state === 'counter') drawCounter();
-    drawMonster();
+    drawMonster(G.monster);
+    drawReviewGhost();
     drawUltraman();
     if (G.state === 'counter') drawCounterFx();
     if (G.shieldFx) drawShieldFx();
