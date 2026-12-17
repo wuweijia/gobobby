@@ -626,3 +626,65 @@ AskUserQuestion 两问定档：显示位置=**所有卡片都显示中文**（�
   所以第 7.2 条的横向收口在**真实 CJK 字宽**下只由代码逻辑保证，没有像素证据。
 - **待成人判断**：这句"你被打败了"对 5 岁孩子是"清楚的反馈"还是"泄气的判决"，只能陪玩时看反应。
   若偏负面，改法是把台词换成指向下一步的 `Oh no! Let's try again!`（屏幕字同步改）。
+
+---
+
+## 8. 追加需求落地：怪兽血条（2026-12-17）
+
+需求原话：**怪兽的血条不明显**。
+
+### 8.1 实测：不明显之外还藏着两条真缺陷
+
+沙箱里把 `viewScale()` 取真实 S、按渲染侧同一套锚点算几何（不是在测试里重述公式），量到：
+
+| 观测 | 旧 | 新 |
+| --- | --- | --- |
+| 血量标记尺寸 | 直径 **6.8–10.4px** 的三个白点（整带 26.7–40.8px） | **96×14.4px**（360×691 普怪）、**114×17.2px**（375×812 Boss）、**234×18px**（768×1024 Boss） |
+| 同屏参照 | 玩家心 20.5–31.3px，血条是它的一半以下 | 血条明显宽于单颗心 |
+| 空槽 | `rgba(255,255,255,0.85)` 纯白压在浅蓝天空渐变上 | 井色 `rgba(26,36,56,0.5)` + `rgba(255,255,255,0.92)` 描边 |
+| 段数 | **写死 3**，而 Boss 有 4 格血（[index.html:3027](file:///Users/zz/work/ultraman-english/index.html#L3027) `const take = boss ? 4 : 3`） | 段数 === `hpMax` |
+| 锚点 | `badgeBottom` 不乘 `m.scale`，而 `BOSS_SCALE = 1.25` 是真乘进 transform 的（RULING T11-1） | `monsterHeadTop(m)` 乘 `m.scale` |
+
+两条真缺陷比"太小"严重得多：
+
+1. **Boss 的第一击在画面上不存在。** 满血三格全亮，答对一题 `hp` 4→3 仍三格全亮。
+2. **血条画在 Boss 自己脑门里。** 360 宽实测白点 y=345.9 落在缩放后真实头顶 337.3 之下 8.6px，
+   844×390 横屏低 19.8px；揭示拍的单词卡在全部视口都与 Boss 头顶重叠 14.2–38.0px。
+
+### 8.2 契约
+
+几何全部收进 [monsterHpLayout(s, m, stackTop)](file:///Users/zz/work/ultraman-english/index.html#L2610)
+与 [monsterHeadTop(m)](file:///Users/zz/work/ultraman-english/index.html#L2604) 两只纯函数（沙箱不建模
+transform，血条走 `rr()` 加 `clip()`，`rectLog` 一条登记不到，只能把判据导出给测试侧直接问函数本身）。
+
+- **A 段数即血量**：`n === hpMax`，每格亮灭只由 `hpShown` 决定 → Boss 第一击必然可见。
+- **B 不压精灵、不入 HUD**：整块底边 ≤ 缩放后真实头顶，顶边 ≥ `L.battleTop`（之上是心形带与连击槽）。
+- **C 可读地板与出屏夹取**：高 ≥11px、宽 ≥`min(96px, 0.46W)`、单格 ≥4px；横向按 `m.x` 夹进屏内
+  （追逐会把 `m.x` 推到 `monsterHome ± CHASE_MAX*W`）。宽度上限 46% 屏宽是刻意的——单词卡必须是画面里最大最亮的一块。
+- **D 让位而非遮字**：`stackTop` 出题拍传头顶、揭示拍传 `L.listen.y`（单词卡顶）。塞不下就返回 `null`，
+  [drawMonsterHp()](file:///Users/zz/work/ultraman-english/index.html#L4690) 直接什么都不画。
+- **E 深井 + 亮描边 + 红渐变填充**：浅天空与暗氛围层上都读得出。
+- **F 掉血插值纯表现**：新增 [hpShown](file:///Users/zz/work/ultraman-english/index.html#L3144) 字段，
+  在 [update()](file:///Users/zz/work/ultraman-english/index.html#L7788) 里以 `realDt*6` 向 `hp` 收敛。
+  判定、星级、暴走阈值、击杀时序一律只读 `hp`/`hpMax`，绝不改读它。
+
+逐格独立圆角仓（而非连续填充条）是有意选型：三格还是四格都能一眼数清，连续条对 5 岁孩子不可数。
+
+### 8.3 测试
+
+`tests/monster-hp.test.js` 8 条，7 档视口（360×691 / 320×568 / 375×812 / 768×1024 / 1024×768 / 900×300 / 844×390）：
+段数严格等 hpMax、Boss 第一击可见（`[1,1,1,1]`→`[1,1,1,0]`）、绝不压精灵、可读地板与出屏夹取、
+揭示拍让位（且 ≥5/7 档必须画得出，防让位规则过激进）、空槽井色与亮描边出现在 `styleLog`、
+揭示拍这一帧真的画出井色、掉血插值且不动 `hp`/`hpMax` 时序。
+
+反证（非空洞断言）：同一段揭示拍绘制断言跑在 HEAD 旧代码上是 `井色=false 白描边=false`，
+跑在当前代码上两者皆 `true`。`node tests/run.js` → **270 passed / 0 failed**（本条之前 262）。
+
+### 8.4 未证与待办
+
+- **没有像素证据**：Browser 面板仍不可见（`NATIVE_BROWSER_VIEWPORT_UNAVAILABLE`，`visibilityState=hidden`），
+  "显眼"只能由尺寸量级 + 绘制调用出现在 `styleLog` 两条间接证据支撑。
+- **待成人判断**：这条血条对 5 岁孩子是否读作"我打中了"，只能陪玩时看反应。
+- **顺手发现但未修（越界）**：揭示拍单词卡在 900×300 这类极扁屏上本就顶到 `L.battleTop` 之上
+  （卡顶 40.1 < HUD 底 45.9）。旧代码同样如此，血条在这里选择整条让位（返回 `null`）而不是加剧它。
+  根因在 `badgeBottom` 不乘 `m.scale` 的同一处，改动会牵动全部视口的卡片带，另立需求。
