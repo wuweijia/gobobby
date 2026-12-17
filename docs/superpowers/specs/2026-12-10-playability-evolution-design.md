@@ -688,3 +688,68 @@ transform，血条走 `rr()` 加 `clip()`，`rectLog` 一条登记不到，只�
 - **顺手发现但未修（越界）**：揭示拍单词卡在 900×300 这类极扁屏上本就顶到 `L.battleTop` 之上
   （卡顶 40.1 < HUD 底 45.9）。旧代码同样如此，血条在这里选择整条让位（返回 `null`）而不是加剧它。
   根因在 `badgeBottom` 不乘 `m.scale` 的同一处，改动会牵动全部视口的卡片带，另立需求。
+
+---
+
+## 9. 追加需求落地：复习的回忆怪兽（2026-12-17）
+
+需求原话：**review 模式 没有怪兽 只有奥特曼 看起来很奇怪**。选定的方向是"给它一只回忆怪兽"。
+
+### 9.1 症状不等于缺美术
+
+三段代码叠在一起才造成"奇怪"：
+
+- [startReview()](file:///Users/zz/work/ultraman-english/index.html#L3816) 把 `G.monster` 置 `null`；
+- [render()](file:///Users/zz/work/ultraman-english/index.html#L7971) 里 `drawUltraman()` 除 `gameover` 外无条件调用；
+- `tensionTarget('play')` 在复习里仍是 **1**——multiply 压色、裂纹、余烬、暗角全套战斗氛围照常上。
+
+于是画面是"满屏决战气氛 + 战斗姿势的奥特曼 + 一个空坑位"。HUD 侧其实早就认得复习
+（`REVIEW 1/3` 与贴纸进度替换了心形与星级带），缺的只有场地里那一个角色。
+
+### 9.2 为什么不能直接塞一只真怪兽
+
+战斗里有五处 `if (!m)` 守卫（`drawMonster`/`impact`/`popMonster`/`drawBadge`/`update`）以及
+"答对 = 掉一格血 = 可能击杀 = 结算星级"这条链路，全部依赖"复习没有怪兽"这句话成立。
+把真怪兽复活进复习，就得在同一批代码里为复习开一堆例外，等于把无惩罚复习的地基（`damage=0`）
+重新变成要守的东西。`tests/review.test.js:52` 那条 `G.monster === null` 断言就是这条契约现存的钉子。
+
+**方案**：新增独立的 `G.ghost`——字段与怪兽同构，判定链路对它完全透明。
+
+### 9.3 实现
+
+| 件 | 位置 | 说明 |
+| --- | --- | --- |
+| `GHOST_A / GHOST_GONE / GHOST_PAL` + [ghostAlpha()](file:///Users/zz/work/ultraman-english/index.html#L2603) | 血条常量之后 | 稳态 0.62 透明度（真怪兽是 1）、0.55s 淡出、配色钉死 `PALETTES[5]` 冷蓝紫 |
+| [spawnReviewGhost()](file:///Users/zz/work/ultraman-english/index.html#L3837) | 由 `startReviewGroup()` 调用 | `hp = hpMax = hpShown = 本组词数`；只带 `drawMonster` 与 `monsterHpLayout` 真会读的字段 |
+| [drawMonster(m)](file:///Users/zz/work/ultraman-english/index.html#L4589) 参数化 | 原 `const m = G.monster` | 呼吸/受击白闪/后仰/影子全部复用；`ga` 只乘在身体与影子两处 |
+| [drawMonsterHp(stackTop, m)](file:///Users/zz/work/ultraman-english/index.html#L4708) 加宿主参数 | 同批 | 复习血条因此**自动继承** §8 的三条几何契约（不压精灵、不入 HUD、塞不下就让位） |
+| [drawReviewGhost()](file:///Users/zz/work/ultraman-english/index.html#L4754) | `render()` 中紧跟 `drawMonster(G.monster)` | 消散那一拍不再画血条：格子早已见底，空槽不该压在结束页上 |
+| `reviewAnswer` 破一格 | `G.review.stickers++` 之后 | 与贴纸同一触发点，格子与贴纸永远一一对应；答错分支一字不改 |
+| `update` 共用插值与衰减 | [index.html:7848](file:///Users/zz/work/ultraman-english/index.html#L7848) | `hpShown` 那条循环遍历 `[G.monster, G.ghost]`；`gone` 到点把 `G.ghost` 置 null |
+| 出口清理 | `startRound` / `exitToSelect` | 与 `G.review = null` 同批，杜绝"复习的鬼缠着战斗" |
+
+`GHOST_PAL` 写死而不走 `unlockedPalIdx()`：回忆怪兽只是表现层，看一眼不该算进配色解锁进度。
+
+### 9.4 测试
+
+`tests/review-ghost.test.js` 8 条：复习场地有角色且 `G.monster` 仍为 null、尾组 1 词只画 1 格、
+答对破格而答错不破且不掉命不给星、七档视口血条共用同一套几何判据、`ghostAlpha` 稳态区间与消散
+单调归零且渲染确实调用了它、组末淡出并自清 / 中途换组满血重建、三条出口都掐掉它、
+无到期词不建空气怪兽且不污染进度真源。
+
+- 反证：实现前 8 条全红，首条失败原因即"复习态场地里仍然空空如也"。
+- 差分取证：同一帧 `render()`，ghost 在场时 `alphaLog` 命中 0.62 两次（身体）加 0.1364 一次（影子），
+  把 `G.ghost` 摘掉后归零——证明这两笔写入属于回忆怪兽，而不是从共用通道里蒙对了一个数。
+- 进度核对：整轮 4 词打完，`settings` 与词表键集合未变、`G.hp` 仍 3/3、`G.stars` 仍 0、`stickers` 4。
+- `node tests/run.js` → **278 passed / 0 failed**（血条之后 270）。
+
+### 9.5 未证与待办
+
+- **没有像素证据**：Browser 面板仍不可见（`NATIVE_BROWSER_VIEWPORT_UNAVAILABLE`，`visibilityState=hidden`）。
+  0.62 叠在真实战斗氛围压色之上是否"读得出是个对手、又不像真怪兽"，只能陪玩时看。
+- **顺手发现（越界，未修）**：复习态没有喇叭。[drawBadge()](file:///Users/zz/work/ultraman-english/index.html#L4763)
+  第一行就 `if (!m ...) { L.listen = null; return; }`，而复习恒 `G.monster === null` → 整块发音入口连同
+  `L.listen` 一起消失，孩子听一遍就没法重听单词。这是"没有怪兽"带出的第二个后果，改它还要同时动
+  `onPointer` 的命中序，另立需求。
+- 回忆怪兽不参与追逐（`monsterShownX()` 在无怪兽时退回 `monsterHome.x + chase.d`），所以它是**站着**的，
+  而战斗里的对手是**跑着**的。当前读作"回忆不会逃"；若陪玩觉得违和，再决定要不要让它同频摆动。
