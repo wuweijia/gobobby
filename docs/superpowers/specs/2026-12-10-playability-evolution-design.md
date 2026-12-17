@@ -11,16 +11,16 @@
 
 **原子循环**(秒级):听词 → 在三张图卡里点中 → 攻击演出(连击≥2 金色重击)→ 怪兽掉 1 血 →
 recover 重读该词 → 下一词。一只怪兽 = 3 词(Boss 4 词),一关 = 3 只 = 10 词,第 3 只是 Boss。
-证据:`startRound`(index.html:2771-2841)、`roundResult`(:1266)、`impact`(:3025)。
+证据:`startRound`(index.html:3089-3180)、`roundResult`(:1504)、`impact`(:3364)。
 
-**失败循环**:答错 → 卡锁定 + 怪兽反击(0.58s 'Ouch!')→ 玩家 -1 心(`maxHp: 3`,:2430);
+**失败循环**:答错 → 卡锁定 + 怪兽反击(0.58s 'Ouch!')→ 玩家 -1 心(`maxHp: BASE_MAX_HP`,:2714);
 同题二错给金边提示;三心掉光 → gameover → remedy 补救复习(判定集 ≤3 错词)→ 满血再战。
 
 **经济(星)**:每只 `clamp(3-wrong,1,3) + (maxCombo>=5) + (boss)`;关上限 12(`MAX_LEVEL_STARS`);
-星只增地汇入 `meta.stars`,按 `UNLOCK_STEPS = [6,12,20,30,42,56]` 解锁配色/图鉴页(:1010)。
+星只增地汇入 `meta.stars`,按 `UNLOCK_STEPS = [6,12,20,30,42,56]` 解锁配色/图鉴页(:1174)。
 
-**进度(词)**:SRS 七档 `REVIEW_STEPS = [10,30,1440,2880,5760,10080,20160]` 分钟(:1013);
-到期词优先回炉(`buildWordQueue` :1212),复习模式 3 词一组、答对得贴纸。
+**进度(词)**:SRS 七档 `REVIEW_STEPS = [10,30,1440,2880,5760,10080,20160]` 分钟(:1187);
+到期词优先回炉(`buildWordQueue` :1450),复习模式 3 词一组、答对得贴纸。
 
 **反馈层**:攻击/受击/震屏/彩纸/氛围层(tension 压暗 + 暗角 + 裂纹 + 余烬)/庆祝连读/通关结算。
 
@@ -595,14 +595,14 @@ AskUserQuestion 两问定档：显示位置=**所有卡片都显示中文**（�
 
 ### 7.2 落地
 
-- **语音**（[index.html:3957](file:///Users/zz/work/ultraman-english/index.html#L3957)）：致命一击改说
+- **语音**（[index.html:4058](file:///Users/zz/work/ultraman-english/index.html#L4058)）：致命一击改说
   `'Oh no! You got beat!'`（rate 0.86 / pitch 1.1，与既有失败语 `Oh no! Try again!` 同参数），
   非致命挨打仍只喊 `Ouch!`。**不叠两句是刻意的**——`Pron.say` 默认先 `stop()`，
   两句会互相掐成半句（正是 pron.test.js T7 当初修掉的毛病）；排队则失败瞬间拖到 2s，孩子早点了下一步。
   护盾挡下最后一击的分支提前 return，两句都不说（挡下不该像又挨了一下，也不该报失败）。
 - **屏幕字**：新增 `G.defeatFx = { t, line }` 与 `DEFEAT_DUR = 0.9`，
-  文字「奥特曼被打败了!」由 [drawDefeatFx()](file:///Users/zz/work/ultraman-english/index.html#L5743) 绘制，
-  几何判据 [defeatLineLayout()](file:///Users/zz/work/ultraman-english/index.html#L5734)：
+  文字「奥特曼被打败了!」由 [drawDefeatFx()](file:///Users/zz/work/ultraman-english/index.html#L5888) 绘制，
+  几何判据 [defeatLineLayout()](file:///Users/zz/work/ultraman-english/index.html#L5879)：
   上不压 HUD 心带、下不压单词卡带、中心按**实测字宽**横向收口（奥特曼贴在 0.19W 的左带，
   只夹锚点不夹半宽的话，8 个中文字在 360 宽上左缘只剩 6px）、字号走 `fitZh` 地板（低于 11px 整行不画）。
   必须在 `drawHud()` 之后调用——`L.hearts` 是 HUD 绘制时才发布的。
@@ -642,7 +642,7 @@ AskUserQuestion 两问定档：显示位置=**所有卡片都显示中文**（�
 | 血量标记尺寸 | 直径 **6.8–10.4px** 的三个白点（整带 26.7–40.8px） | **96×14.4px**（360×691 普怪）、**114×17.2px**（375×812 Boss）、**234×18px**（768×1024 Boss） |
 | 同屏参照 | 玩家心 20.5–31.3px，血条是它的一半以下 | 血条明显宽于单颗心 |
 | 空槽 | `rgba(255,255,255,0.85)` 纯白压在浅蓝天空渐变上 | 井色 `rgba(26,36,56,0.5)` + `rgba(255,255,255,0.92)` 描边 |
-| 段数 | **写死 3**，而 Boss 有 4 格血（[index.html:3027](file:///Users/zz/work/ultraman-english/index.html#L3027) `const take = boss ? 4 : 3`） | 段数 === `hpMax` |
+| 段数 | **写死 3**，而 Boss 有 4 格血（[index.html:3096](file:///Users/zz/work/ultraman-english/index.html#L3096) `const take = boss ? 4 : 3`） | 段数 === `hpMax` |
 | 锚点 | `badgeBottom` 不乘 `m.scale`，而 `BOSS_SCALE = 1.25` 是真乘进 transform 的（RULING T11-1） | `monsterHeadTop(m)` 乘 `m.scale` |
 
 两条真缺陷比"太小"严重得多：
@@ -653,8 +653,8 @@ AskUserQuestion 两问定档：显示位置=**所有卡片都显示中文**（�
 
 ### 8.2 契约
 
-几何全部收进 [monsterHpLayout(s, m, stackTop)](file:///Users/zz/work/ultraman-english/index.html#L2610)
-与 [monsterHeadTop(m)](file:///Users/zz/work/ultraman-english/index.html#L2604) 两只纯函数（沙箱不建模
+几何全部收进 [monsterHpLayout(s, m, stackTop)](file:///Users/zz/work/ultraman-english/index.html#L2625)
+与 [monsterHeadTop(m)](file:///Users/zz/work/ultraman-english/index.html#L2619) 两只纯函数（沙箱不建模
 transform，血条走 `rr()` 加 `clip()`，`rectLog` 一条登记不到，只能把判据导出给测试侧直接问函数本身）。
 
 - **A 段数即血量**：`n === hpMax`，每格亮灭只由 `hpShown` 决定 → Boss 第一击必然可见。
@@ -662,10 +662,10 @@ transform，血条走 `rr()` 加 `clip()`，`rectLog` 一条登记不到，只�
 - **C 可读地板与出屏夹取**：高 ≥11px、宽 ≥`min(96px, 0.46W)`、单格 ≥4px；横向按 `m.x` 夹进屏内
   （追逐会把 `m.x` 推到 `monsterHome ± CHASE_MAX*W`）。宽度上限 46% 屏宽是刻意的——单词卡必须是画面里最大最亮的一块。
 - **D 让位而非遮字**：`stackTop` 出题拍传头顶、揭示拍传 `L.listen.y`（单词卡顶）。塞不下就返回 `null`，
-  [drawMonsterHp()](file:///Users/zz/work/ultraman-english/index.html#L4690) 直接什么都不画。
+  [drawMonsterHp()](file:///Users/zz/work/ultraman-english/index.html#L4741) 直接什么都不画。
 - **E 深井 + 亮描边 + 红渐变填充**：浅天空与暗氛围层上都读得出。
-- **F 掉血插值纯表现**：新增 [hpShown](file:///Users/zz/work/ultraman-english/index.html#L3144) 字段，
-  在 [update()](file:///Users/zz/work/ultraman-english/index.html#L7788) 里以 `realDt*6` 向 `hp` 收敛。
+- **F 掉血插值纯表现**：新增 [hpShown](file:///Users/zz/work/ultraman-english/index.html#L3163) 字段，
+  在 [update()](file:///Users/zz/work/ultraman-english/index.html#L7854) 里以 `realDt*6` 向 `hp` 收敛。
   判定、星级、暴走阈值、击杀时序一律只读 `hp`/`hpMax`，绝不改读它。
 
 逐格独立圆角仓（而非连续填充条）是有意选型：三格还是四格都能一眼数清，连续条对 5 岁孩子不可数。
@@ -699,8 +699,8 @@ transform，血条走 `rr()` 加 `clip()`，`rectLog` 一条登记不到，只�
 
 三段代码叠在一起才造成"奇怪"：
 
-- [startReview()](file:///Users/zz/work/ultraman-english/index.html#L3816) 把 `G.monster` 置 `null`；
-- [render()](file:///Users/zz/work/ultraman-english/index.html#L7971) 里 `drawUltraman()` 除 `gameover` 外无条件调用；
+- [startReview()](file:///Users/zz/work/ultraman-english/index.html#L3820) 把 `G.monster` 置 `null`；
+- [render()](file:///Users/zz/work/ultraman-english/index.html#L8040) 里 `drawUltraman()` 除 `gameover` 外无条件调用；
 - `tensionTarget('play')` 在复习里仍是 **1**——multiply 压色、裂纹、余烬、暗角全套战斗氛围照常上。
 
 于是画面是"满屏决战气氛 + 战斗姿势的奥特曼 + 一个空坑位"。HUD 侧其实早就认得复习
@@ -719,13 +719,13 @@ transform，血条走 `rr()` 加 `clip()`，`rectLog` 一条登记不到，只�
 
 | 件 | 位置 | 说明 |
 | --- | --- | --- |
-| `GHOST_A / GHOST_GONE / GHOST_PAL` + [ghostAlpha()](file:///Users/zz/work/ultraman-english/index.html#L2603) | 血条常量之后 | 稳态 0.62 透明度（真怪兽是 1）、0.55s 淡出、配色钉死 `PALETTES[5]` 冷蓝紫 |
-| [spawnReviewGhost()](file:///Users/zz/work/ultraman-english/index.html#L3837) | 由 `startReviewGroup()` 调用 | `hp = hpMax = hpShown = 本组词数`；只带 `drawMonster` 与 `monsterHpLayout` 真会读的字段 |
-| [drawMonster(m)](file:///Users/zz/work/ultraman-english/index.html#L4589) 参数化 | 原 `const m = G.monster` | 呼吸/受击白闪/后仰/影子全部复用；`ga` 只乘在身体与影子两处 |
-| [drawMonsterHp(stackTop, m)](file:///Users/zz/work/ultraman-english/index.html#L4708) 加宿主参数 | 同批 | 复习血条因此**自动继承** §8 的三条几何契约（不压精灵、不入 HUD、塞不下就让位） |
-| [drawReviewGhost()](file:///Users/zz/work/ultraman-english/index.html#L4754) | `render()` 中紧跟 `drawMonster(G.monster)` | 消散那一拍不再画血条：格子早已见底，空槽不该压在结束页上 |
+| `GHOST_A / GHOST_GONE / GHOST_PAL` + [ghostAlpha()](file:///Users/zz/work/ultraman-english/index.html#L2613) | 血条常量之后 | 稳态 0.62 透明度（真怪兽是 1）、0.55s 淡出、配色钉死 `PALETTES[5]` 冷蓝紫 |
+| [spawnReviewGhost()](file:///Users/zz/work/ultraman-english/index.html#L3840) | 由 `startReviewGroup()` 调用 | `hp = hpMax = hpShown = 本组词数`；只带 `drawMonster` 与 `monsterHpLayout` 真会读的字段 |
+| [drawMonster(m)](file:///Users/zz/work/ultraman-english/index.html#L4587) 参数化 | 原 `const m = G.monster` | 呼吸/受击白闪/后仰/影子全部复用；`ga` 只乘在身体与影子两处 |
+| [drawMonsterHp(stackTop, m)](file:///Users/zz/work/ultraman-english/index.html#L4741) 加宿主参数 | 同批 | 复习血条因此**自动继承** §8 的三条几何契约（不压精灵、不入 HUD、塞不下就让位） |
+| [drawReviewGhost()](file:///Users/zz/work/ultraman-english/index.html#L4787) | `render()` 中紧跟 `drawMonster(G.monster)` | 消散那一拍不再画血条：格子早已见底，空槽不该压在结束页上 |
 | `reviewAnswer` 破一格 | `G.review.stickers++` 之后 | 与贴纸同一触发点，格子与贴纸永远一一对应；答错分支一字不改 |
-| `update` 共用插值与衰减 | [index.html:7848](file:///Users/zz/work/ultraman-english/index.html#L7848) | `hpShown` 那条循环遍历 `[G.monster, G.ghost]`；`gone` 到点把 `G.ghost` 置 null |
+| `update` 共用插值与衰减 | [index.html:7854](file:///Users/zz/work/ultraman-english/index.html#L7854) | `hpShown` 那条循环遍历 `[G.monster, G.ghost]`；`gone` 到点把 `G.ghost` 置 null |
 | 出口清理 | `startRound` / `exitToSelect` | 与 `G.review = null` 同批，杜绝"复习的鬼缠着战斗" |
 
 `GHOST_PAL` 写死而不走 `unlockedPalIdx()`：回忆怪兽只是表现层，看一眼不该算进配色解锁进度。
@@ -747,7 +747,7 @@ transform，血条走 `rr()` 加 `clip()`，`rectLog` 一条登记不到，只�
 
 - **没有像素证据**：Browser 面板仍不可见（`NATIVE_BROWSER_VIEWPORT_UNAVAILABLE`，`visibilityState=hidden`）。
   0.62 叠在真实战斗氛围压色之上是否"读得出是个对手、又不像真怪兽"，只能陪玩时看。
-- **顺手发现（越界，未修）**：复习态没有喇叭。[drawBadge()](file:///Users/zz/work/ultraman-english/index.html#L4763)
+- **顺手发现（越界，未修）**：复习态没有喇叭。[drawBadge()](file:///Users/zz/work/ultraman-english/index.html#L4795)
   第一行就 `if (!m ...) { L.listen = null; return; }`，而复习恒 `G.monster === null` → 整块发音入口连同
   `L.listen` 一起消失，孩子听一遍就没法重听单词。这是"没有怪兽"带出的第二个后果，改它还要同时动
   `onPointer` 的命中序，另立需求。
