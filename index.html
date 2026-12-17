@@ -2320,11 +2320,52 @@ const AudioFX = (() => {
       o.connect(g); g.connect(sfx); o.start(st); o.stop(st+0.36);
     });
   }
+  // 2026-12-17 Boss 登场吼声：比普通 growl 更低更长，低吼 + 上扬号角 + 沙砾噪声三层，
+  // 只当"大怪兽来了"的提示音（3–6 岁不追求恐怖）。纯 WebAudio 合成，不新增音频文件。
+  function bossRoar(){
+    const c = ok(); if (!c) return;
+    const t0 = c.currentTime;
+    const o = c.createOscillator(); o.type = 'sawtooth';
+    o.frequency.setValueAtTime(110, t0);
+    o.frequency.exponentialRampToValueAtTime(46, t0 + 0.7);
+    const lfo = c.createOscillator(); lfo.frequency.value = 15;
+    const lg = c.createGain(); lg.gain.value = 20;
+    lfo.connect(lg); lg.connect(o.frequency);
+    const f = c.createBiquadFilter(); f.type = 'lowpass';
+    f.frequency.setValueAtTime(1100, t0);
+    f.frequency.exponentialRampToValueAtTime(180, t0 + 0.68);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.34, t0 + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.72);
+    o.connect(f); f.connect(g); g.connect(sfx);
+    o.start(t0); o.stop(t0 + 0.74);
+    lfo.start(t0); lfo.stop(t0 + 0.74);
+
+    const h = c.createOscillator(); h.type = 'triangle';
+    h.frequency.setValueAtTime(220, t0 + 0.05);
+    h.frequency.exponentialRampToValueAtTime(392, t0 + 0.5);
+    const hg = c.createGain();
+    hg.gain.setValueAtTime(0.0001, t0 + 0.05);
+    hg.gain.exponentialRampToValueAtTime(0.16, t0 + 0.14);
+    hg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.62);
+    h.connect(hg); hg.connect(sfx);
+    h.start(t0 + 0.05); h.stop(t0 + 0.64);
+
+    const n = noiseSrc(t0, 0.5);
+    const nf = c.createBiquadFilter(); nf.type = 'bandpass';
+    nf.frequency.value = 260; nf.Q.value = 0.8;
+    const ng = c.createGain();
+    ng.gain.setValueAtTime(0.0001, t0);
+    ng.gain.exponentialRampToValueAtTime(0.16, t0 + 0.06);
+    ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.5);
+    n.connect(nf); nf.connect(ng); ng.connect(sfx);
+  }
   return {
     resume,
     setEnabled(v){ enabled = v; if (master) master.gain.value = v ? 0.85 : 0; },
     beam, impact, cry, pop, chime, wrong, whoosh, unlock,
-    growl, heroHurt, gameOver
+    growl, bossRoar, heroHurt, gameOver
   };
 })();
 
@@ -2654,6 +2695,54 @@ function monsterHpLayout(s, m, stackTop){
   return { n, x: cx - w/2, y, w, h, bottom: y + h, cx, segGap, segW, segs };
 }
 
+// 2026-12-17 用户需求：出现大怪兽（每关第 3 只 Boss）时要有"大BOSS来了"的登场特效，
+// 让玩的人一眼知道来了一只大 Boss。不新增 G.state：Boss 复用既有 intro 走位态，把它拉长成三拍：
+//   警戒 0–0.7s：红橙暗角单次脉动 + 左右黄黑斜纹带滑入 + 红橙横幅 BOSS! / 大怪兽来了! + 吼声 + 语音
+//   冲入 0.7–1.65s：Boss 从屏右冲入（easeOutBack），落地那一刻震屏 + 缩放 + 冲击环 + 白闪
+//   退场 1.65–2.05s：横幅淡出，随后进 play 并 ask()
+// 普通怪 0.72s 走位与既有驱动链完全不动；所有字段都是纯表现，hp/hpMax/伤害/星级一字不改。
+const BOSS_INTRO_WARN = 0.7;
+const BOSS_INTRO_ENTER = 0.95;
+const BOSS_INTRO_OUT = 0.4;
+const BOSS_INTRO_DUR = BOSS_INTRO_WARN + BOSS_INTRO_ENTER + BOSS_INTRO_OUT;
+
+// Boss 登场时间轴在 t 秒时的派生态：update 与 drawBossIntro 共用同一份，测试直接问函数本身。
+// 沙箱不建模 transform，冲击波/缩放画成什么样看不见，时间轴读数只能由这个纯函数暴露。
+function bossIntroPose(t){
+  const tWarn = clamp(t / BOSS_INTRO_WARN, 0, 1);
+  const enterK = clamp((t - BOSS_INTRO_WARN) / BOSS_INTRO_ENTER, 0, 1);
+  const outK = clamp((t - BOSS_INTRO_WARN - BOSS_INTRO_ENTER) / BOSS_INTRO_OUT, 0, 1);
+  return {
+    enterK,                                          // 0→1 Boss 冲入进度
+    bannerIn: easeOutBack(clamp(t / 0.26, 0, 1)),    // 横幅砸入的弹性缩放
+    bannerA: clamp(t / 0.12, 0, 1) * (1 - outK),     // 横幅整体透明度（退场拍归零）
+    bandK: clamp(t / 0.22, 0, 1) * (1 - outK),       // 警示斜纹带滑入/滑出
+    pulseA: Math.sin(Math.PI * tWarn) * 0.55,        // 红橙暗角单次脉动：0→峰→0，绝不频闪
+    ringK: clamp((t - BOSS_INTRO_WARN - BOSS_INTRO_ENTER) / 0.35, 0, 1), // 落地冲击环
+    landed: enterK >= 1,
+  };
+}
+
+// Boss 横幅几何真源：上不压 HUD 心带（L.battleTop 之上）、下不压单词卡带（L.optTop 之下）、
+// 左右不出屏，主标题与中文副标题各有可读字号。塞不下返回 null（调用方整块不画）。
+function bossIntroLayout(s){
+  if (!(W > 0) || !(H > 0) || !L.battleTop) return null;
+  const top = L.battleTop, bot = L.optTop;
+  const avail = bot - top;
+  if (!(avail > 0)) return null;
+  const h = clamp(avail * 0.42, 64 * s, 112 * s);
+  if (h > avail) return null;
+  const w = Math.min(W * 0.72, 460 * s);
+  const y = top + Math.max(6 * s, (avail - h) / 2);
+  if (y + h > bot) return null;
+  return {
+    x: (W - w) / 2, y, w, h, bottom: y + h,
+    bandW: Math.min(64 * s, W * 0.12),
+    titleSize: fitTextSize('BOSS!', w * 0.82, h * 0.54, 900),
+    zhSize: fitZh('大怪兽来了!', w * 0.82, h * 0.27, 11),
+  };
+}
+
 const G = {
   state: 'title',
   t: 0,
@@ -2722,6 +2811,9 @@ const G = {
   // 2026-12-14 被打败的中文屏幕字 { t, line }：只在掉最后一颗心那一刻挂上。
   // 与 shieldFx 同为纯表现字段——不参与答题判定、不进 localStorage、不改补救流程。
   defeatFx: null,
+  // 2026-12-17 Boss 登场演出 { t, alerted, landed } | null：只在 intro 态由 update 推进，
+  // 纯表现字段，不进存档、不参与任何判定（普通怪恒为 null）。
+  bossIntro: null,
   // 教师面板「温柔模式」的界面镜像，真源是 Store.settings.gentleOn（开局按它定 maxHp）。
   gentleOn: false,
   hurtT: 0,
@@ -3061,6 +3153,7 @@ function startGame(){
   G.particles = [];
   G.confetti = [];
   G.banner = null;
+  G.bossIntro = null;
   G.lastWords = [];
   G.levelWords = [];
   G.levelPals = [];
@@ -3177,6 +3270,9 @@ function startRound(){
   // 新怪兽从"零拉伸"起跑：上一只被追到的距离不能带到下一只身上
   G.chase.d = G.chase.to = 0;
   if (G.levelPals.length < MONSTERS_PER_LEVEL) G.levelPals.push({ type: G.monster.type, palIdx });
+  // 2026-12-17 Boss 登场：每关第 3 只播加长登场（约 2.05s），普通怪保持 0.72s 走位原样。
+  // 判据与 monster.boss 同源（boss 变量），纯表现字段。
+  G.bossIntro = boss ? { t: 0, alerted: false, landed: false } : null;
   G.state = 'intro';
   G.ultra.pose = 'idle';
   G.ultra.poseT = 0;
@@ -3235,6 +3331,8 @@ function pickDecoys(word, base, n, far){
 function ask(){
   const m = G.monster;
   if (!m) return;
+  // 出题一定发生在登场走完之后：任何旁路（教师面板切关、夹具直接调 ask）都把登场演出掐掉
+  G.bossIntro = null;
   // G.round 每只怪兽只建一次（startRound 置 null 后这里懒建），整只怪兽共享 combo/错题数。
   // carryCombo 取 G.combo：startRound 已按上一个 battle 回合写好携带种子（RULING T10-1），
   // 此刻内核还不存在，G.combo 就是那个种子而不是别的什么第二事实来源。
@@ -3676,6 +3774,7 @@ function restartGame(){
   G.beam = null;
   G.strike = null;
   G.banner = null;
+  G.bossIntro = null;
   G.lastWords = [];
   G.levelWords = [];
   G.levelPals = [];
@@ -3723,6 +3822,7 @@ function exitToSelect(){
   G.zone = G.zoneTo = G.zoneFrom = (G.levelIdx || 0) % ZONES.length;
   G.clearRects = {};
   G.banner = null;
+  G.bossIntro = null;
   G.chase = { d: 0, to: 0 };
   G.counterShot = null;
   setTeacherPanel(false);
@@ -5921,6 +6021,116 @@ function drawDefeatFx(){
   ctx.restore();
 }
 
+// 2026-12-17 Boss 登场画面：警戒红晕、黄黑斜纹带、落地冲击环、红橙横幅（BOSS! / 大怪兽来了!）。
+// 几何全部来自 bossIntroLayout(s)，时间轴读数全部来自 bossIntroPose(t)：绘制不另算一套坐标。
+function drawBossIntro(){
+  const bi = G.bossIntro;
+  if (!bi) return;
+  const s = S;
+  const p = bossIntroPose(bi.t);
+  const lay = bossIntroLayout(s);
+  if (!lay) return;
+
+  // 1) 红橙警戒晕：单次脉动，只染边缘不压战场中心
+  if (p.pulseA > 0.01){
+    ctx.save();
+    const rg = ctx.createRadialGradient(W/2, H/2, Math.min(W,H)*0.30, W/2, H/2, Math.max(W,H)*0.66);
+    rg.addColorStop(0, 'rgba(255,90,40,0)');
+    rg.addColorStop(1, 'rgba(255,70,30,' + p.pulseA.toFixed(3) + ')');
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  // 2) 黄黑警示斜纹带：从两侧滑入，只铺战场带（不碰 HUD、不碰卡片）
+  if (p.bandK > 0.01){
+    const bandW = lay.bandW;
+    const top = L.battleTop, bot = L.optTop;
+    const off = (1 - p.bandK) * bandW;
+    const step = bandW * 0.9;
+    ctx.save();
+    ctx.globalAlpha = p.bandK;
+    for (const side of [0, 1]){
+      const bx = side === 0 ? -off : W - bandW + off;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(bx, top, bandW, bot - top);
+      ctx.clip();
+      ctx.fillStyle = '#ffc21a';
+      ctx.fillRect(bx, top, bandW, bot - top);
+      ctx.fillStyle = '#20242e';
+      for (let y = top - bandW; y < bot + bandW; y += step){
+        ctx.beginPath();
+        ctx.moveTo(bx, y);
+        ctx.lineTo(bx + bandW, y - bandW * 0.7);
+        ctx.lineTo(bx + bandW, y - bandW * 0.7 + step * 0.45);
+        ctx.lineTo(bx, y + step * 0.45);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  // 3) 落地冲击环：贴着地面向外扩的一圈，说明它真的落到地上了
+  if (p.ringK > 0 && p.ringK < 1){
+    const ringR = lerp(L.monsterR * 0.5, L.monsterR * 3.2, easeOut(p.ringK));
+    ctx.save();
+    ctx.globalAlpha = (1 - p.ringK) * 0.65;
+    ctx.strokeStyle = '#ffd27a';
+    ctx.lineWidth = Math.max(2, 6 * s * (1 - p.ringK * 0.6));
+    ctx.beginPath();
+    ctx.ellipse(L.monsterHome.x, L.monsterFoot, ringR, ringR * 0.32, 0, 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 4) 横幅牌：红橙渐变底板 + 黄色亮描边 + 大黄字 BOSS! + 白字 大怪兽来了!
+  if (p.bannerA <= 0.01) return;
+  ctx.save();
+  ctx.globalAlpha = p.bannerA;
+  const pop = p.bannerIn;
+  const pw = lay.w * pop, ph = lay.h * pop;
+  const px = lay.x + (lay.w - pw) / 2, py = lay.y + (lay.h - ph) / 2;
+  const r = Math.min(26 * s, ph / 2);
+  ctx.save();
+  ctx.shadowColor = 'rgba(60,10,10,0.35)';
+  ctx.shadowBlur = 18 * s;
+  ctx.shadowOffsetY = 6 * s;
+  rr(px, py, pw, ph, r);
+  const bg = ctx.createLinearGradient(0, py, 0, py + ph);
+  bg.addColorStop(0, '#ff7a3d');
+  bg.addColorStop(1, '#d81b3c');
+  ctx.fillStyle = bg;
+  ctx.fill();
+  ctx.restore();
+  rr(px, py, pw, ph, r);
+  ctx.lineWidth = Math.max(3, 4 * s);
+  ctx.strokeStyle = '#ffe45c';
+  ctx.stroke();
+
+  // 文字钉在未缩放的版面坐标上：缩放只作用于底板，字迹始终清晰
+  const cx = lay.x + lay.w / 2;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 ' + lay.titleSize + 'px ' + FONT;
+  ctx.lineWidth = Math.max(4, lay.titleSize * 0.14);
+  ctx.strokeStyle = 'rgba(80,10,16,0.85)';
+  ctx.strokeText('BOSS!', cx, lay.y + lay.h * 0.40);
+  ctx.fillStyle = '#fff45c';
+  ctx.fillText('BOSS!', cx, lay.y + lay.h * 0.40);
+  if (lay.zhSize > 0){
+    ctx.font = '800 ' + lay.zhSize + 'px ' + FONT;
+    ctx.lineWidth = Math.max(3, lay.zhSize * 0.16);
+    ctx.strokeStyle = 'rgba(80,10,16,0.8)';
+    ctx.strokeText('大怪兽来了!', cx, lay.y + lay.h * 0.78);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('大怪兽来了!', cx, lay.y + lay.h * 0.78);
+  }
+  ctx.restore();
+}
+
 function drawStrike(){
   const st = G.strike;
   if (!st) return;
@@ -7902,6 +8112,38 @@ function update(dt, realDt){
     }
     case 'intro': {
       if (!m) break;
+      const bi = G.bossIntro;
+      if (bi){
+        // 2026-12-17 Boss 登场时间轴（见 bossIntroPose）：警戒拍原地亮牌，冲入拍才把 Boss 放进来，
+        // 落地一帧的震屏/缩放/冲击环只放一次（bi.landed 锁），退场拍走完才把控制权交回 play。
+        bi.t += realDt;
+        const pose = bossIntroPose(bi.t);
+        if (!bi.alerted){
+          bi.alerted = true;
+          AudioFX.bossRoar();
+          if (G.soundOn) Pron.say('Big boss!', 'en-US', { rate: 0.82, pitch: 0.9 });
+        }
+        if (pose.enterK > 0){
+          m.enterT += realDt;
+          m.x = lerp(W + 240, L.monsterHome.x, easeOutBack(pose.enterK));
+          m.y = L.monsterHome.y;
+        }
+        if (pose.landed && !bi.landed){
+          bi.landed = true;
+          G.shakeMag = Math.max(G.shakeMag, 22 * S);
+          G.punchZoom = Math.max(G.punchZoom, 0.03);
+          G.flashFrame = 0.08;
+          G.flashAlpha = Math.max(G.flashAlpha, 0.24);
+          burst(L.monsterHome.x, L.monsterFoot - L.monsterH * 0.5 * (m.scale || 1), '#ffb347', 18);
+        }
+        if (bi.t >= BOSS_INTRO_DUR){
+          m.x = L.monsterHome.x;
+          G.bossIntro = null;
+          G.state = 'play';
+          ask();
+        }
+        break;
+      }
       m.enterT += realDt;
       const p = clamp(m.enterT / 0.72, 0, 1);
       m.x = lerp(W + 240, L.monsterHome.x, easeOutBack(p));
@@ -8100,6 +8342,8 @@ function render(){
   if (showHud) drawHud();
   // 必须在 drawHud 之后：屏幕字要躲开刚发布的心带；也必须在暗角之后，否则红字会被氛围层压暗
   if (G.defeatFx) drawDefeatFx();
+  // 2026-12-17 Boss 登场横幅：跟着 HUD 之后画，几何自己躲开 HUD 与卡片带（bossIntroLayout）
+  if (G.state === 'intro' && G.bossIntro) drawBossIntro();
   if (G.state === 'meet') drawMeet();
 
   if (G.state === 'title') drawTitle();

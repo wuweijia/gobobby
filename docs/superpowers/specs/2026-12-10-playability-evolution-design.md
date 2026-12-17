@@ -793,3 +793,61 @@ transform，血条走 `rr()` 加 `clip()`，`rectLog` 一条登记不到，只�
   `onPointer` 的命中序，另立需求。
 - 回忆怪兽不参与追逐（`monsterShownX()` 在无怪兽时退回 `monsterHome.x + chase.d`），所以它是**站着**的，
   而战斗里的对手是**跑着**的。当前读作"回忆不会逃"；若陪玩觉得违和，再决定要不要让它同频摆动。
+
+## 10. 追加需求落地：Boss 登场特效（2026-12-17）
+
+需求原话：**出现大怪兽的时候，比如说通关了几次，要来一个大怪兽的特效。要让人。玩的人知道出现了一个大BOSS。**
+
+### 10.1 设计决定
+
+- **不加新 `G.state`**：沿用既有 `state === 'intro'`，只在 `G.bossIntro` 非空时把它的时间轴从 0.72s 拉长到
+  **2.05s**。`name.test.js` 对 `startRound` 后仍是 `intro` 的断言、以及各测试驱动 `intro` 的循环上限全部不动。
+- **三拍时间轴**（[bossIntroPose()](file:///Users/zz/work/ultraman-english/index.html#L2711)，常量
+  [index.html:2704](file:///Users/zz/work/ultraman-english/index.html#L2704)）：
+  - **警戒拍 0–0.7s**：红橙暗角单次脉动（正弦一次，不频闪）、左右黄黑斜纹带滑入、
+    红橙渐变横幅砸入（`BOSS!` / `大怪兽来了!`）、合成吼声一次、语音 `Big boss!` 一次（`G.soundOn` 才喊）；
+  - **冲入拍 0.7–1.65s**：Boss 从 `W + 240` 以 `easeOutBack` 冲到 `L.monsterHome.x`，落地**只一次**
+    震屏 `22*S` + `punchZoom` + 白闪 + 粒子；
+  - **退场拍 1.65–2.05s**：横幅淡出，到点置 `G.state = 'play'` 并 `ask()`。
+- **普通怪 0.72s 登场一字不改**：`G.bossIntro` 恒为 `null`。
+- **纯表现**：hp/hpMax/伤害/反击/星级/暴走全部不读不写 `bossIntro`；所有出口
+  （[startGame](file:///Users/zz/work/ultraman-english/index.html#L3156)、[ask](file:///Users/zz/work/ultraman-english/index.html#L3335)、
+  [restartGame](file:///Users/zz/work/ultraman-english/index.html#L3777)、[exitToSelect](file:///Users/zz/work/ultraman-english/index.html#L3825)）
+  都清空它，[startRound](file:///Users/zz/work/ultraman-english/index.html#L3275) 仅在 Boss 回合挂上。
+
+### 10.2 实现
+
+| 件 | 位置 | 说明 |
+| --- | --- | --- |
+| 时间轴常量 + `bossIntroPose(t)` | [index.html:2704](file:///Users/zz/work/ultraman-english/index.html#L2704) | `enterK / bannerIn / bannerA / bandK / pulseA / ringK / landed`；update 与绘制共用 |
+| 横幅几何 `bossIntroLayout(s)` | [index.html:2728](file:///Users/zz/work/ultraman-english/index.html#L2728) | 夹在 `L.battleTop` 与 `L.optTop` 之间，含 `titleSize / zhSize / bandW`；塞不下返回 null |
+| `G.bossIntro` | [index.html:2816](file:///Users/zz/work/ultraman-english/index.html#L2816) | `{ t, alerted, landed } \| null`，不进存档 |
+| `AudioFX.bossRoar()` | [index.html:2325](file:///Users/zz/work/ultraman-english/index.html#L2325) | 锯齿波 110→46Hz + LFO + 低通扫频 + 三角号角 + 带通噪声，零素材 |
+| `update` intro 分支 | [index.html:8113](file:///Users/zz/work/ultraman-english/index.html#L8113) | 吼声/语音 `alerted` 锁、落地 `landed` 锁，走完按同一路径 `ask()` |
+| `drawBossIntro()` | [index.html:6026](file:///Users/zz/work/ultraman-english/index.html#L6026) | 暗角、斜纹带、冲击环、红橙渐变底板 `#ff7a3d→#d81b3c` + 黄描边 `#ffe45c`、双行标题 |
+| `render` 调用 | [index.html:8346](file:///Users/zz/work/ultraman-english/index.html#L8346) | `G.state === 'intro' && G.bossIntro` 才画 |
+| 语音词表 | `tools/gen-audio.py` `PHRASES` | 新增 `"Big boss!"`；文本与 `Pron.say` 入参逐字一致 |
+
+### 10.3 测试
+
+`tests/boss-intro.test.js` 8 条：
+
+1. 普通怪仍 0.72s、无 Boss 字、不吼不喊；
+2. Boss 约 2.05s，全程 `intro`，打出 `BOSS!` 与 `大怪兽来了!`，结束才进 `play` 并出题；
+3. 七档视口（含 900×300 与 844×390）横幅落在战场带内、不压 HUD / 卡片带、不出屏、字号有地板；
+4. 配色断言：红橙渐变底板 + 黄描边 + 黄黑斜纹；
+5. 吼声与 `Big boss!` 各恰一次，进 `play` 不复读；
+6. `Big boss!` 逐字列在 `tools/gen-audio.py` 的 `PHRASES`；
+7. 落地反馈只来一次（一次震屏跳变 + 缩放 + 粒子），警戒脉冲单峰不频闪；玩法数值不变；
+8. `G.bossIntro` 纯表现：`exitToSelect` 与普通回合都清空。
+
+- 反证：实现前 8 条全红（缺 `AudioFX.bossRoar`、缺 `G.bossIntro`、缺 `bossIntroLayout` / `bossIntroPose` 导出等），
+  实现后全绿。
+- `node tests/run.js` → **287 passed / 0 failed**（§9 之后 279）。
+
+### 10.4 未证与待办
+
+- **没有 `audio/us/big-boss.mp3`**：词表已加，但 `tools/gen-audio.py` 尚未运行（需用户单独批准）。
+  在此期间真机走浏览器 TTS 兜底；生成后才会用上预录音频。
+- **没有像素/听感证据**：Browser 面板未打开。横幅、斜纹带、暗角在 3–6 岁孩子眼里是否"热闹但不可怕"、
+  吼声与关卡播报是否撞车，仍是真机验收项。

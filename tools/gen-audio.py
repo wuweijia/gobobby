@@ -30,6 +30,9 @@ PHRASES = [
     "Golden beam unlocked!", "Awesome!", "Level clear!", "You did it!",
     "Great review!",
     "Great job, Bobby!", "Level clear, Bobby!", "You did it, Bobby!", "Great review, Bobby!",
+    # 2026-12-17 Boss 登场台词：每关第 3 只 Boss 登场时喊一次（见 tests/boss-intro.test.js）。
+    # 文本必须与 index.html 里 Pron.say 的入参逐字一致，否则 slug 对不上 → 永久混声。
+    "Big boss!",
     "Level 1", "Level 2", "Level 3", "Level 4", "Level 5", "Level 6", "Level 7",
 ]
 
