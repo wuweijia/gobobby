@@ -601,8 +601,8 @@ AskUserQuestion 两问定档：显示位置=**所有卡片都显示中文**（�
   两句会互相掐成半句（正是 pron.test.js T7 当初修掉的毛病）；排队则失败瞬间拖到 2s，孩子早点了下一步。
   护盾挡下最后一击的分支提前 return，两句都不说（挡下不该像又挨了一下，也不该报失败）。
 - **屏幕字**：新增 `G.defeatFx = { t, line }` 与 `DEFEAT_DUR = 0.9`，
-  文字「奥特曼被打败了!」由 [drawDefeatFx()](file:///Users/zz/work/ultraman-english/index.html#L5888) 绘制，
-  几何判据 [defeatLineLayout()](file:///Users/zz/work/ultraman-english/index.html#L5879)：
+  文字「奥特曼被打败了!」由 [drawDefeatFx()](file:///Users/zz/work/ultraman-english/index.html#L5896) 绘制，
+  几何判据 [defeatLineLayout()](file:///Users/zz/work/ultraman-english/index.html#L5887)：
   上不压 HUD 心带、下不压单词卡带、中心按**实测字宽**横向收口（奥特曼贴在 0.19W 的左带，
   只夹锚点不夹半宽的话，8 个中文字在 360 宽上左缘只剩 6px）、字号走 `fitZh` 地板（低于 11px 整行不画）。
   必须在 `drawHud()` 之后调用——`L.hearts` 是 HUD 绘制时才发布的。
@@ -642,7 +642,7 @@ AskUserQuestion 两问定档：显示位置=**所有卡片都显示中文**（�
 | 血量标记尺寸 | 直径 **6.8–10.4px** 的三个白点（整带 26.7–40.8px） | **96×14.4px**（360×691 普怪）、**114×17.2px**（375×812 Boss）、**234×18px**（768×1024 Boss） |
 | 同屏参照 | 玩家心 20.5–31.3px，血条是它的一半以下 | 血条明显宽于单颗心 |
 | 空槽 | `rgba(255,255,255,0.85)` 纯白压在浅蓝天空渐变上 | 井色 `rgba(26,36,56,0.5)` + `rgba(255,255,255,0.92)` 描边 |
-| 段数 | **写死 3**，而 Boss 有 4 格血（[index.html:3096](file:///Users/zz/work/ultraman-english/index.html#L3096) `const take = boss ? 4 : 3`） | 段数 === `hpMax` |
+| 段数 | **写死 3**，而 Boss 有 4 格血（[index.html:3099](file:///Users/zz/work/ultraman-english/index.html#L3099) `const take = boss ? 4 : 3`） | 段数 === `hpMax` |
 | 锚点 | `badgeBottom` 不乘 `m.scale`，而 `BOSS_SCALE = 1.25` 是真乘进 transform 的（RULING T11-1） | `monsterHeadTop(m)` 乘 `m.scale` |
 
 两条真缺陷比"太小"严重得多：
@@ -662,23 +662,26 @@ transform，血条走 `rr()` 加 `clip()`，`rectLog` 一条登记不到，只�
 - **C 可读地板与出屏夹取**：高 ≥11px、宽 ≥`min(96px, 0.46W)`、单格 ≥4px；横向按 `m.x` 夹进屏内
   （追逐会把 `m.x` 推到 `monsterHome ± CHASE_MAX*W`）。宽度上限 46% 屏宽是刻意的——单词卡必须是画面里最大最亮的一块。
 - **D 让位而非遮字**：`stackTop` 出题拍传头顶、揭示拍传 `L.listen.y`（单词卡顶）。塞不下就返回 `null`，
-  [drawMonsterHp()](file:///Users/zz/work/ultraman-english/index.html#L4741) 直接什么都不画。
+  [drawMonsterHp()](file:///Users/zz/work/ultraman-english/index.html#L4745) 直接什么都不画。
 - **E 深井 + 亮描边 + 红渐变填充**：浅天空与暗氛围层上都读得出。
-- **F 掉血插值纯表现**：新增 [hpShown](file:///Users/zz/work/ultraman-english/index.html#L3163) 字段，
-  在 [update()](file:///Users/zz/work/ultraman-english/index.html#L7854) 里以 `realDt*6` 向 `hp` 收敛。
+- **F 掉血插值纯表现**：新增 [hpShown](file:///Users/zz/work/ultraman-english/index.html#L3166) 字段，
+  在 [update()](file:///Users/zz/work/ultraman-english/index.html#L7858) 里以 `realDt*6` 向 `hp` 收敛。
   判定、星级、暴走阈值、击杀时序一律只读 `hp`/`hpMax`，绝不改读它。
+- **G 只有一种形状**（2026-12-17 实看反馈后追加，见 §8.5）：每格自己就是井 + 描边 + 填充，
+  包络里不再套第二层外框；格间距 ≥4px 且 ≥三分之一颗胶囊高。
 
 逐格独立圆角仓（而非连续填充条）是有意选型：三格还是四格都能一眼数清，连续条对 5 岁孩子不可数。
 
 ### 8.3 测试
 
-`tests/monster-hp.test.js` 8 条，7 档视口（360×691 / 320×568 / 375×812 / 768×1024 / 1024×768 / 900×300 / 844×390）：
+`tests/monster-hp.test.js` 9 条，7 档视口（360×691 / 320×568 / 375×812 / 768×1024 / 1024×768 / 900×300 / 844×390）：
 段数严格等 hpMax、Boss 第一击可见（`[1,1,1,1]`→`[1,1,1,0]`）、绝不压精灵、可读地板与出屏夹取、
 揭示拍让位（且 ≥5/7 档必须画得出，防让位规则过激进）、空槽井色与亮描边出现在 `styleLog`、
-揭示拍这一帧真的画出井色、掉血插值且不动 `hp`/`hpMax` 时序。
+揭示拍这一帧真的画出井色、只有胶囊格没有外框长管（§8.5）、掉血插值且不动 `hp`/`hpMax` 时序。
 
 反证（非空洞断言）：同一段揭示拍绘制断言跑在 HEAD 旧代码上是 `井色=false 白描边=false`，
-跑在当前代码上两者皆 `true`。`node tests/run.js` → **270 passed / 0 failed**（本条之前 262）。
+跑在当前代码上两者皆 `true`。第一轮落地后 `node tests/run.js` → 270 passed / 0 failed（本条之前 262）；
+形状返工后 → **279 passed / 0 failed**。
 
 ### 8.4 未证与待办
 
@@ -688,6 +691,43 @@ transform，血条走 `rr()` 加 `clip()`，`rectLog` 一条登记不到，只�
 - **顺手发现但未修（越界）**：揭示拍单词卡在 900×300 这类极扁屏上本就顶到 `L.battleTop` 之上
   （卡顶 40.1 < HUD 底 45.9）。旧代码同样如此，血条在这里选择整条让位（返回 `null`）而不是加剧它。
   根因在 `badgeBottom` 不乘 `m.scale` 的同一处，改动会牵动全部视口的卡片带，另立需求。
+
+### 8.5 形状返工：只留胶囊格（2026-12-17 用户实看反馈）
+
+需求原话：**这血条看起来太奇怪了  胶囊和长管 组合在一起了**。
+
+实测（375×812 普怪，真实 `S = 0.700`）：外框包络 96×14.4（r=7.2）里套着 3 个 29.6×11.4（r=5.7）的内格，
+内边距只有 1.5px，于是首尾两格的内弧与外框外弧几乎重合，两端出现双层圆弧；格间距又只有 2.1px，
+三颗胶囊糊成一条管。两种形状套在一起，就是这句反馈的来源。
+
+方向由用户选定：**只留三颗胶囊**——去掉外框长管，每格自带深井 + 亮描边 + 红色填充，格间距加大，
+画面上只有一种形状。
+
+改动：
+
+- [monsterHpLayout()](file:///Users/zz/work/ultraman-english/index.html#L2625) 去掉内边距，格子直接用包络的
+  `y` 与 `h`（`segs[i].y === lay.y`、`segs[i].h === lay.h`）；返回值不再有 `pad` 与 `r`——外框已不存在，
+  留着就是死数据。格间距改为 `Math.max(4, h*0.34)`，跟着胶囊高度走：描边线宽 1.6–3.3px 且两侧各外扩
+  半个线宽，间距再小就只剩一条白缝。
+- [drawMonsterHp()](file:///Users/zz/work/ultraman-english/index.html#L4745) 改成逐格绘制：每格一口深井
+  （带投影）、一圈亮描边、内缩半个线宽的红色渐变填充；外框那一口井与那一圈描边整个删掉。
+
+实测对比（真实 `S` 取自 `viewScale()`）：
+
+| | 旧 | 新 |
+| --- | --- | --- |
+| 形状层数 | 2（外框长管 + 内格胶囊） | 1（只有胶囊格） |
+| 单格 375×812 | 29.6×11.4，r=5.7 | 28.7×14.4，r=7.2（普怪 3 格）/ 24.2×17.2（Boss 4 格） |
+| 格间距 | 2.1px | 4.9px（普怪）/ 5.8px（Boss）；1024×768 为 6.1px |
+
+契约与反证（沙箱看不见 `rr()` 与 `arc()`，只能钉可数事实）：
+
+- 井色与亮描边的写入次数必须**等于格数**，有外框时恰好是 1。RED 实测报
+  `井色只写了 1 次而血条有 4 格：整条血只有一口井，说明外框长管还在`。
+- 格间距 ≥4px 且 ≥`lay.h / 3`。这条是第二轮才加的：第一版按 `Math.max(3, 4*s)` 取到 3.0px，
+  扣掉两侧各半个线宽后只剩 1.4px 空气，比旧画法 2.1px 的深井还窄，等于没解决"糊成一条管"。
+  RED 实测报 `格间距只有 3.0px（胶囊高 17.2px）：扣掉两侧描边后几乎只剩一条白缝`。
+- 像素观感仍属陪玩验收项：这条血条现在是否读作"三颗各自分开的胶囊"，只能真机上看。
 
 ---
 
@@ -699,8 +739,8 @@ transform，血条走 `rr()` 加 `clip()`，`rectLog` 一条登记不到，只�
 
 三段代码叠在一起才造成"奇怪"：
 
-- [startReview()](file:///Users/zz/work/ultraman-english/index.html#L3820) 把 `G.monster` 置 `null`；
-- [render()](file:///Users/zz/work/ultraman-english/index.html#L8040) 里 `drawUltraman()` 除 `gameover` 外无条件调用；
+- [startReview()](file:///Users/zz/work/ultraman-english/index.html#L3823) 把 `G.monster` 置 `null`；
+- [render()](file:///Users/zz/work/ultraman-english/index.html#L8048) 里 `drawUltraman()` 除 `gameover` 外无条件调用；
 - `tensionTarget('play')` 在复习里仍是 **1**——multiply 压色、裂纹、余烬、暗角全套战斗氛围照常上。
 
 于是画面是"满屏决战气氛 + 战斗姿势的奥特曼 + 一个空坑位"。HUD 侧其实早就认得复习
@@ -720,12 +760,12 @@ transform，血条走 `rr()` 加 `clip()`，`rectLog` 一条登记不到，只�
 | 件 | 位置 | 说明 |
 | --- | --- | --- |
 | `GHOST_A / GHOST_GONE / GHOST_PAL` + [ghostAlpha()](file:///Users/zz/work/ultraman-english/index.html#L2613) | 血条常量之后 | 稳态 0.62 透明度（真怪兽是 1）、0.55s 淡出、配色钉死 `PALETTES[5]` 冷蓝紫 |
-| [spawnReviewGhost()](file:///Users/zz/work/ultraman-english/index.html#L3840) | 由 `startReviewGroup()` 调用 | `hp = hpMax = hpShown = 本组词数`；只带 `drawMonster` 与 `monsterHpLayout` 真会读的字段 |
-| [drawMonster(m)](file:///Users/zz/work/ultraman-english/index.html#L4587) 参数化 | 原 `const m = G.monster` | 呼吸/受击白闪/后仰/影子全部复用；`ga` 只乘在身体与影子两处 |
-| [drawMonsterHp(stackTop, m)](file:///Users/zz/work/ultraman-english/index.html#L4741) 加宿主参数 | 同批 | 复习血条因此**自动继承** §8 的三条几何契约（不压精灵、不入 HUD、塞不下就让位） |
-| [drawReviewGhost()](file:///Users/zz/work/ultraman-english/index.html#L4787) | `render()` 中紧跟 `drawMonster(G.monster)` | 消散那一拍不再画血条：格子早已见底，空槽不该压在结束页上 |
+| [spawnReviewGhost()](file:///Users/zz/work/ultraman-english/index.html#L3843) | 由 `startReviewGroup()` 调用 | `hp = hpMax = hpShown = 本组词数`；只带 `drawMonster` 与 `monsterHpLayout` 真会读的字段 |
+| [drawMonster(m)](file:///Users/zz/work/ultraman-english/index.html#L4590) 参数化 | 原 `const m = G.monster` | 呼吸/受击白闪/后仰/影子全部复用；`ga` 只乘在身体与影子两处 |
+| [drawMonsterHp(stackTop, m)](file:///Users/zz/work/ultraman-english/index.html#L4745) 加宿主参数 | 同批 | 复习血条因此**自动继承** §8 的全部几何契约（不压精灵、不入 HUD、塞不下就让位、只有胶囊格一种形状） |
+| [drawReviewGhost()](file:///Users/zz/work/ultraman-english/index.html#L4795) | `render()` 中紧跟 `drawMonster(G.monster)` | 消散那一拍不再画血条：格子早已见底，空槽不该压在结束页上 |
 | `reviewAnswer` 破一格 | `G.review.stickers++` 之后 | 与贴纸同一触发点，格子与贴纸永远一一对应；答错分支一字不改 |
-| `update` 共用插值与衰减 | [index.html:7854](file:///Users/zz/work/ultraman-english/index.html#L7854) | `hpShown` 那条循环遍历 `[G.monster, G.ghost]`；`gone` 到点把 `G.ghost` 置 null |
+| `update` 共用插值与衰减 | [index.html:7858](file:///Users/zz/work/ultraman-english/index.html#L7858) | `hpShown` 那条循环遍历 `[G.monster, G.ghost]`；`gone` 到点把 `G.ghost` 置 null |
 | 出口清理 | `startRound` / `exitToSelect` | 与 `G.review = null` 同批，杜绝"复习的鬼缠着战斗" |
 
 `GHOST_PAL` 写死而不走 `unlockedPalIdx()`：回忆怪兽只是表现层，看一眼不该算进配色解锁进度。
@@ -741,13 +781,13 @@ transform，血条走 `rr()` 加 `clip()`，`rectLog` 一条登记不到，只�
 - 差分取证：同一帧 `render()`，ghost 在场时 `alphaLog` 命中 0.62 两次（身体）加 0.1364 一次（影子），
   把 `G.ghost` 摘掉后归零——证明这两笔写入属于回忆怪兽，而不是从共用通道里蒙对了一个数。
 - 进度核对：整轮 4 词打完，`settings` 与词表键集合未变、`G.hp` 仍 3/3、`G.stars` 仍 0、`stickers` 4。
-- `node tests/run.js` → **278 passed / 0 failed**（血条之后 270）。
+- `node tests/run.js` → 278 passed / 0 failed（血条之后 270）；形状返工后 → **279 passed / 0 failed**。
 
 ### 9.5 未证与待办
 
 - **没有像素证据**：Browser 面板仍不可见（`NATIVE_BROWSER_VIEWPORT_UNAVAILABLE`，`visibilityState=hidden`）。
   0.62 叠在真实战斗氛围压色之上是否"读得出是个对手、又不像真怪兽"，只能陪玩时看。
-- **顺手发现（越界，未修）**：复习态没有喇叭。[drawBadge()](file:///Users/zz/work/ultraman-english/index.html#L4795)
+- **顺手发现（越界，未修）**：复习态没有喇叭。[drawBadge()](file:///Users/zz/work/ultraman-english/index.html#L4803)
   第一行就 `if (!m ...) { L.listen = null; return; }`，而复习恒 `G.monster === null` → 整块发音入口连同
   `L.listen` 一起消失，孩子听一遍就没法重听单词。这是"没有怪兽"带出的第二个后果，改它还要同时动
   `onPointer` 的命中序，另立需求。

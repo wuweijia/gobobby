@@ -18,6 +18,9 @@ const harness = require('./harness');
 //    常见视口必须画得出来——否则"显眼"这条等于没做。
 // E. 空槽是深井 + 亮描边（浅天空与暗氛围层上都读得出），亮槽是红色渐变。
 // F. 掉血有插值（hpShown 向 hp 收敛），但纯表现：hp / hpMax / 击杀时序 / 星级一律不变。
+// G. 形状只有一种（2026-12-17 用户实看反馈「胶囊和长管 组合在一起了」）：每格自己就是
+//    井 + 亮描边 + 红色填充，包络里不再套第二层外框；格间距 ≥4px 且 ≥三分之一颗胶囊高，
+//    三颗（或四颗）必须各自分得开、数得清。
 const DT = 1/60;
 // 与 chase.test.js 同族 + 补一档 iPhone 横屏：血条的安全带必须对全部目标设备成立。
 const VIEWPORTS = [[360,691],[320,568],[375,812],[768,1024],[1024,768],[900,300],[844,390]];
@@ -180,6 +183,36 @@ module.exports = {
         '揭示拍画面里没有井色 ' + WELL + '：血条只挂在出题拍，答对那一刻孩子看不到掉血');
       const rims = h.styleLog.filter(s => s.k === 'strokeStyle').map(s => (typeof s.v === 'string' ? s.v : ''));
       assert.ok(rims.some(f => /rgba\(255,255,255/.test(f)), '揭示拍血条没有亮描边');
+    }],
+    ['只留胶囊格：每格自带深井与亮描边，画面上没有外框长管', async () => {
+      // 2026-12-17 用户实看反馈：「胶囊和长管 组合在一起了」。
+      // 旧画法是 96x14.4 的外框胶囊（r=7.2）+ 3 个 29.6x11.4 的内格胶囊（r=5.7），
+      // 内边距只有 1.5px：首尾两格的内弧与外框外弧几乎重合，两端出现双层圆弧；
+      // 格间距又只有 2.1px，三颗胶囊糊成一条长管。两种形状套在一起就是这个观感的来源。
+      // 改成只有胶囊：每格自己就是井 + 描边 + 填充，包络内不再有第二层形状。
+      // 沙箱看不见 rr()/arc()，所以用两件可数的事实钉住它：井与描边的写入次数必须等于格数
+      // （有外框时恰好是 1），且格子必须占满包络的高度（留了内边距就说明外框还在）。
+      const h = await boot(375, 812);
+      const X = h.X;
+      const m = asBoss(X);
+      X.render();
+      const wells = h.styleLog.filter(s => s.k === 'fillStyle' && s.v === WELL).length;
+      const rims = h.styleLog.filter(s => s.k === 'strokeStyle' && s.v === 'rgba(255,255,255,0.92)').length;
+      assert.strictEqual(wells, m.hpMax,
+        `井色只写了 ${wells} 次而血条有 ${m.hpMax} 格：整条血只有一口井，说明外框长管还在`);
+      assert.strictEqual(rims, m.hpMax,
+        `亮描边只写了 ${rims} 次而血条有 ${m.hpMax} 格：描边画在外框上而不是每格自己`);
+      const lay = layAt(X, m, X.monsterHeadTop(m));
+      assert.ok(lay, 'Boss 出题态算不出血条');
+      assert.strictEqual(lay.segs[0].y, lay.y, '格子顶边没贴到包络顶：内边距就是外框的厚度');
+      assert.strictEqual(lay.segs[0].h, lay.h, '格子没占满包络高度：外框还套在外面');
+      // 格间距必须跟着胶囊自己的尺寸走：描边线宽 1.6–3.3px 且两侧各外扩半个线宽，
+      // 间距再小就只剩一条白缝，三颗又糊成一条管。判据取"至少三分之一颗胶囊高"。
+      assert.ok(lay.segGap >= 4 && lay.segGap >= lay.h / 3 - 1e-6,
+        `格间距只有 ${lay.segGap.toFixed(1)}px（胶囊高 ${lay.h.toFixed(1)}px）：` +
+        '扣掉两侧描边后几乎只剩一条白缝，胶囊又糊成一条长管，正是用户看到的样子');
+      const span = lay.segs[lay.n - 1].x + lay.segs[lay.n - 1].w - lay.segs[0].x;
+      assert.ok(span <= lay.w + 1e-6, '格子画出了包络之外');
     }],
     ['掉血有插值，且纯表现不动 hp/hpMax 与击杀时序', async () => {
       const h = await boot(360, 691);

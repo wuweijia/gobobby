@@ -2634,9 +2634,12 @@ function monsterHpLayout(s, m, stackTop){
   const h = clamp(Math.min(w * 0.15, Math.max(room - 10*s, HPBAR_MIN_H)), HPBAR_MIN_H, HPBAR_MAX_H);
   const y = stackTop - HPBAR_GAP * s - h;
   if (y < lo) return null;
-  const pad = Math.max(1.5, 2*s);
-  const segGap = Math.max(2, 3*s);
-  const segW = (w - pad*2 - segGap*(n-1)) / n;
+  // 2026-12-17 用户实看反馈「胶囊和长管 组合在一起了」：旧画法在包络里再套一层内边距，
+  // 首尾两格的内弧与外框外弧只差 1.5px（两端双层圆弧），格间距 2px 又让三颗胶囊糊成一条管。
+  // 现在格子自己就是血条：占满包络、没有外框。格间距跟着胶囊高度走（描边线宽 1.6–3.3px 且
+  // 两侧各外扩半个线宽，间距再小就只剩一条白缝），三颗必须各自分得开。
+  const segGap = Math.max(4, h * 0.34);
+  const segW = (w - segGap*(n-1)) / n;
   if (!(segW >= 4)) return null;
   // 横向夹取：追逐会把 m.x 推到 monsterHome ±CHASE_MAX*W，血条不能跟着出屏
   const cx = clamp(m.x, w/2 + 6*s, W - w/2 - 6*s);
@@ -2644,11 +2647,11 @@ function monsterHpLayout(s, m, stackTop){
   const segs = [];
   for (let i = 0; i < n; i++){
     segs.push({
-      x: cx - w/2 + pad + i*(segW + segGap), y: y + pad, w: segW, h: h - pad*2,
+      x: cx - w/2 + i*(segW + segGap), y, w: segW, h,
       fill: clamp(shown - i, 0, 1),      // 1=满格 0=空槽，(0,1)=正在滑落
     });
   }
-  return { n, x: cx - w/2, y, w, h, bottom: y + h, cx, r: h/2, pad, segGap, segW, segs };
+  return { n, x: cx - w/2, y, w, h, bottom: y + h, cx, segGap, segW, segs };
 }
 
 const G = {
@@ -4735,48 +4738,53 @@ function drawSpeakerIcon(cx, cy, r, color){
   ctx.restore();
 }
 
-// 血条本体：井 → 亮描边 → 逐格填充。每格是独立的圆角仓，所以三格还是四格都能一眼数清
-// （连续填充条对 5 岁孩子不可数，这是它比"标准血条"更适合这里的原因）。
-// 第二个参数是宿主（2026-12-17）：复习的回忆怪兽把同一条几何判据借过去用，格数就是它的词数。
+// 血条本体（2026-12-17 按用户实看反馈重做）：只画胶囊格，每格自带深井 + 亮描边 + 红色填充。
+// 旧画法在外层还套了一条包络长管，内边距 1.5px 让两端出现双层圆弧，格间距 2px 又把三颗胶囊
+// 糊成一条管——两种形状套在一起就是"胶囊和长管组合在一起"。现在画面上只有一种形状。
+// 第二个参数是宿主：复习的回忆怪兽把同一条几何判据借过去用，格数就是它的词数。
 function drawMonsterHp(stackTop, m){
   const sub = m || G.monster;
   const lay = monsterHpLayout(S, sub, stackTop);
   if (!lay) return;
   const s = S;
   const ga = sub.ghost ? ghostAlpha(sub) : 1;
+  const lw = Math.max(1.6, 2*s);
+  const inset = lw/2;      // 填充内缩半个线宽，亮描边才不被红色盖住
   ctx.save();
   // 回忆怪兽的血条跟身体一起淡，消散时不会出现"人走了血条还挂着"
   ctx.globalAlpha = ga;
-  ctx.shadowColor = 'rgba(18,40,66,0.30)';
-  ctx.shadowBlur = 10*s;
-  ctx.shadowOffsetY = 3*s;
-  rr(lay.x, lay.y, lay.w, lay.h, lay.r);
-  ctx.fillStyle = HP_WELL;
-  ctx.fill();
-  ctx.restore();
-  rr(lay.x, lay.y, lay.w, lay.h, lay.r);
-  ctx.lineWidth = Math.max(1.6, 2*s);
-  ctx.strokeStyle = 'rgba(255,255,255,0.92)';
-  ctx.stroke();
   for (const seg of lay.segs){
-    if (seg.fill <= 0.001) continue;
-    const fw = seg.w * seg.fill;
+    // 井：每格一口，投影跟着每颗走——已经没有外框替它兜底了
     ctx.save();
+    ctx.shadowColor = 'rgba(18,40,66,0.30)';
+    ctx.shadowBlur = 10*s;
+    ctx.shadowOffsetY = 3*s;
     rr(seg.x, seg.y, seg.w, seg.h, seg.h/2);
+    ctx.fillStyle = HP_WELL;
+    ctx.fill();
+    ctx.restore();
+    rr(seg.x, seg.y, seg.w, seg.h, seg.h/2);
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+    ctx.stroke();
+    if (seg.fill <= 0.001) continue;
+    const fw = (seg.w - inset*2) * seg.fill;
+    ctx.save();
+    rr(seg.x + inset, seg.y + inset, seg.w - inset*2, seg.h - inset*2, (seg.h - inset*2)/2);
     ctx.clip();
     const g = ctx.createLinearGradient(0, seg.y, 0, seg.y + seg.h);
     g.addColorStop(0, '#ff9d5c');
     g.addColorStop(1, '#ff2f4e');
     ctx.fillStyle = g;
-    ctx.fillRect(seg.x, seg.y, fw, seg.h);
+    ctx.fillRect(seg.x + inset, seg.y, fw, seg.h);
     if (seg.fill < 0.999){
       ctx.globalAlpha = ga * 0.55;
       ctx.fillStyle = '#fff0a8';
-      ctx.fillRect(seg.x + fw, seg.y, seg.w - fw, seg.h);
+      ctx.fillRect(seg.x + inset + fw, seg.y, seg.w - inset*2 - fw, seg.h);
       ctx.globalAlpha = ga;
     }
     ctx.fillStyle = 'rgba(255,255,255,0.34)';
-    ctx.fillRect(seg.x, seg.y, fw, Math.max(1.5, seg.h * 0.28));
+    ctx.fillRect(seg.x + inset, seg.y + inset, fw, Math.max(1.5, seg.h * 0.28));
     ctx.restore();
   }
   ctx.restore();
